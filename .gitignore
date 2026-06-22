@@ -6,7 +6,9 @@ __pycache__/
 Lista con SKUs.pdf
 data/*.xlsx
 output/*.xlsx
+output/capturas/*.xlsx
 output/~$*.xlsx
+output/*.log
 
 # Sistema/editor
 .DS_Store

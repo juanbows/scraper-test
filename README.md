@@ -42,3 +42,26 @@ python scripts/scrape_pilot.py --target 10
 ```
 
 Los archivos de entrada y salida quedan ignorados por Git para evitar subir informacion local o generada.
+
+## Piloto 4 veces al dia
+
+El wrapper `scripts/run_pilot.sh` genera un `run_id` automatico, escribe logs en `output/scraper.log` y guarda cada Excel en `output/capturas/captura_<run_id>.xlsx`.
+
+```bash
+chmod +x scripts/run_pilot.sh
+SCRAPER_TARGET=999 scripts/run_pilot.sh
+```
+
+Para programarlo con cron:
+
+```cron
+0 8,12,16,20 * * * cd "/home/juanbows/EFICACIA SCRAPER PRECIOS" && SCRAPER_TARGET=999 scripts/run_pilot.sh
+```
+
+Cada Excel incluye:
+
+- `cambios_vs_anterior`: productos con cambios frente a la captura previa disponible.
+- `historial_resumen`: resumen por corrida y retailer.
+- `capturas_piloto`: datos crudos de la corrida.
+
+El piloto corre localmente en la maquina y no consume tokens. Solo consume tokens si se usa Codex/ChatGPT para modificar codigo, revisar salidas o analizar resultados.

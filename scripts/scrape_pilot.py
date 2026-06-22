@@ -19,6 +19,7 @@ from bs4 import BeautifulSoup
 ROOT = Path(__file__).resolve().parents[1]
 MASTER_PATH = ROOT / "data" / "skus_extraidos.xlsx"
 OUT_PATH = ROOT / "output" / "piloto_scraper.xlsx"
+CAPTURES_DIR = ROOT / "output" / "capturas"
 
 HEADERS = {
     "User-Agent": (
@@ -39,6 +40,7 @@ EXITO_SITEMAP_INDEX = "https://www.exito.com/sitemap/sitemap.xml"
 
 @dataclass
 class ScrapeResult:
+    run_id: str
     fecha_captura: str
     retailer: str
     sku_pdf: str
@@ -406,8 +408,9 @@ def parse_product_page(html: str) -> dict[str, Any]:
     }
 
 
-def result_from_error(row: pd.Series, retailer: str, url: str, status: int | None, observation: str) -> ScrapeResult:
+def result_from_error(row: pd.Series, retailer: str, url: str, status: int | None, observation: str, run_id: str) -> ScrapeResult:
     return ScrapeResult(
+        run_id=run_id,
         fecha_captura=datetime.now().isoformat(timespec="seconds"),
         retailer=retailer,
         sku_pdf=str(row["sku"]),
@@ -467,7 +470,7 @@ def get_homecenter_url_map(session: requests.Session, wanted_skus: set[str]) -> 
     return found
 
 
-def scrape_homecenter(session: requests.Session, master: pd.DataFrame, target: int) -> tuple[list[ScrapeResult], pd.DataFrame]:
+def scrape_homecenter(session: requests.Session, master: pd.DataFrame, target: int, run_id: str) -> tuple[list[ScrapeResult], pd.DataFrame]:
     results: list[ScrapeResult] = []
     successes = 0
     wanted_skus = set(master["sku"].astype(str))
@@ -490,11 +493,12 @@ def scrape_homecenter(session: requests.Session, master: pd.DataFrame, target: i
             final_url = response.url
             ok = response.status_code == 200 and "/product/" in final_url and "/no-search-result" not in final_url
             if not ok:
-                results.append(result_from_error(row, "Homecenter", final_url, response.status_code, "SKU no resolvio a ficha publica"))
+                results.append(result_from_error(row, "Homecenter", final_url, response.status_code, "SKU no resolvio a ficha publica", run_id))
                 continue
             parsed = parse_product_page(response.text)
             results.append(
                 ScrapeResult(
+                    run_id=run_id,
                     fecha_captura=datetime.now().isoformat(timespec="seconds"),
                     retailer="Homecenter",
                     sku_pdf=sku,
@@ -513,7 +517,7 @@ def scrape_homecenter(session: requests.Session, master: pd.DataFrame, target: i
             if successes >= target:
                 break
         except requests.RequestException as exc:
-            results.append(result_from_error(row, "Homecenter", url, None, f"Error de red: {exc}"))
+            results.append(result_from_error(row, "Homecenter", url, None, f"Error de red: {exc}", run_id))
         time.sleep(0.8)
 
     return results, discovery_df
@@ -592,7 +596,7 @@ def discover_exito_matches(master: pd.DataFrame, urls: list[str], target: int) -
     return matches
 
 
-def scrape_exito(session: requests.Session, master: pd.DataFrame, target: int) -> tuple[list[ScrapeResult], pd.DataFrame]:
+def scrape_exito(session: requests.Session, master: pd.DataFrame, target: int, run_id: str) -> tuple[list[ScrapeResult], pd.DataFrame]:
     product_urls = get_exito_product_urls(session, master)
     matches = discover_exito_matches(master, product_urls, target)
     discovery_df = pd.DataFrame(
@@ -605,11 +609,12 @@ def scrape_exito(session: requests.Session, master: pd.DataFrame, target: int) -
             response = request(session, url)
             ok = response.status_code == 200
             if not ok:
-                results.append(result_from_error(row, "Exito", response.url, response.status_code, "URL descubierta no respondio 200"))
+                results.append(result_from_error(row, "Exito", response.url, response.status_code, "URL descubierta no respondio 200", run_id))
                 continue
             parsed = parse_product_page(response.text)
             results.append(
                 ScrapeResult(
+                    run_id=run_id,
                     fecha_captura=datetime.now().isoformat(timespec="seconds"),
                     retailer="Exito",
                     sku_pdf=str(row["sku"]),
@@ -625,7 +630,7 @@ def scrape_exito(session: requests.Session, master: pd.DataFrame, target: int) -
                 )
             )
         except requests.RequestException as exc:
-            results.append(result_from_error(row, "Exito", url, None, f"Error de red: {exc}"))
+            results.append(result_from_error(row, "Exito", url, None, f"Error de red: {exc}", run_id))
         time.sleep(0.8)
 
     return results, discovery_df
@@ -707,10 +712,139 @@ def build_analysis_sheets(result_df: pd.DataFrame) -> dict[str, pd.DataFrame]:
     }
 
 
+def output_path_for_run(run_id: str, out: str | None) -> Path:
+    if out:
+        return Path(out)
+    return CAPTURES_DIR / f"captura_{run_id}.xlsx"
+
+
+def load_previous_captures(history_dir: Path, current_out: Path) -> pd.DataFrame:
+    frames: list[pd.DataFrame] = []
+    if not history_dir.exists():
+        return pd.DataFrame()
+
+    for path in sorted(history_dir.glob("captura_*.xlsx")):
+        if path.resolve() == current_out.resolve() or path.name.startswith("~$"):
+            continue
+        try:
+            frame = pd.read_excel(path, sheet_name="capturas_piloto", dtype={"sku_pdf": str})
+        except Exception as exc:
+            print(f"No se pudo leer historial {path}: {exc}", flush=True)
+            continue
+        frame["archivo_captura"] = path.name
+        frames.append(frame)
+
+    if not frames:
+        return pd.DataFrame()
+    return pd.concat(frames, ignore_index=True)
+
+
+def build_change_tracking(result_df: pd.DataFrame, history_df: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    empty = {
+        "cambios_vs_anterior": pd.DataFrame(),
+        "historial_resumen": pd.DataFrame(),
+    }
+    if result_df.empty:
+        return empty
+
+    current = result_df[result_df["encontrado"] == True].copy()  # noqa: E712
+    if history_df.empty or current.empty:
+        summary = (
+            current.groupby(["run_id", "retailer"], dropna=False)
+            .agg(
+                productos=("sku_pdf", "count"),
+                precio_promedio=("precio_actual", "mean"),
+                promos_publicadas=("promo_tipo", lambda values: (values.fillna("sin_promo_publicada") != "sin_promo_publicada").sum()),
+                disponibles=("stock_estado", lambda values: (values == "disponible").sum()),
+                agotados=("stock_estado", lambda values: (values == "agotado").sum()),
+            )
+            .reset_index()
+            if not current.empty
+            else pd.DataFrame()
+        )
+        return {"cambios_vs_anterior": pd.DataFrame(), "historial_resumen": summary}
+
+    history = history_df[history_df["encontrado"] == True].copy()  # noqa: E712
+    if history.empty:
+        return empty
+
+    sort_cols = [col for col in ("fecha_captura", "run_id", "archivo_captura") if col in history.columns]
+    if sort_cols:
+        history = history.sort_values(sort_cols)
+
+    key_cols = ["retailer", "sku_pdf"]
+    last_history = history.drop_duplicates(key_cols, keep="last")
+    compare_cols = [
+        "retailer",
+        "sku_pdf",
+        "marca_pdf",
+        "producto_pdf",
+        "grupo",
+        "categoria",
+        "precio_actual",
+        "precio_antes",
+        "promo_tipo",
+        "promo_descripcion",
+        "stock_estado",
+        "stock_cantidad",
+        "url",
+        "run_id",
+        "fecha_captura",
+    ]
+    available_compare_cols = [col for col in compare_cols if col in current.columns and col in last_history.columns]
+    merged = current[available_compare_cols].merge(
+        last_history[available_compare_cols],
+        on=key_cols,
+        how="left",
+        suffixes=("_actual", "_anterior"),
+    )
+
+    def changed(row: pd.Series, base: str) -> bool:
+        actual = row.get(f"{base}_actual")
+        previous = row.get(f"{base}_anterior")
+        if pd.isna(previous) and pd.isna(actual):
+            return False
+        if pd.isna(previous) != pd.isna(actual):
+            return True
+        return actual != previous
+
+    for col in ("precio_actual", "precio_antes", "promo_tipo", "promo_descripcion", "stock_estado", "stock_cantidad"):
+        if f"{col}_actual" in merged.columns and f"{col}_anterior" in merged.columns:
+            merged[f"cambio_{col}"] = merged.apply(lambda row, base=col: changed(row, base), axis=1)
+
+    change_cols = [col for col in merged.columns if col.startswith("cambio_")]
+    if change_cols:
+        merged["tuvo_cambios"] = merged[change_cols].any(axis=1)
+        changes = merged[merged["tuvo_cambios"]].copy()
+    else:
+        changes = pd.DataFrame()
+
+    combined_history = pd.concat([history, current], ignore_index=True, sort=False)
+    summary = (
+        combined_history.groupby(["run_id", "retailer"], dropna=False)
+        .agg(
+            productos=("sku_pdf", "count"),
+            precio_promedio=("precio_actual", "mean"),
+            promos_publicadas=("promo_tipo", lambda values: (values.fillna("sin_promo_publicada") != "sin_promo_publicada").sum()),
+            disponibles=("stock_estado", lambda values: (values == "disponible").sum()),
+            agotados=("stock_estado", lambda values: (values == "agotado").sum()),
+        )
+        .reset_index()
+        .sort_values(["run_id", "retailer"])
+    )
+
+    return {
+        "cambios_vs_anterior": changes,
+        "historial_resumen": summary,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", type=int, default=10, help="Productos exitosos a buscar por retailer.")
-    parser.add_argument("--out", default=str(OUT_PATH), help="Ruta del Excel de salida.")
+    parser.add_argument("--run-id", default=datetime.now().strftime("%Y%m%d_%H%M%S"), help="Identificador de la captura.")
+    parser.add_argument("--out", default=None, help="Ruta del Excel de salida. Si se omite, usa output/capturas/captura_<run-id>.xlsx.")
+    parser.add_argument("--history-dir", default=str(CAPTURES_DIR), help="Carpeta donde se guardan y comparan capturas historicas.")
     args = parser.parse_args()
 
     master = pd.read_excel(MASTER_PATH, sheet_name="maestra_skus", dtype=str).fillna("")
@@ -718,8 +852,8 @@ def main() -> None:
     master = master.sort_values(["grupo", "categoria", "marca", "producto"]).reset_index(drop=True)
 
     session = requests.Session()
-    homecenter_results, homecenter_discovery = scrape_homecenter(session, master, args.target)
-    exito_results, exito_discovery = scrape_exito(session, master, args.target)
+    homecenter_results, homecenter_discovery = scrape_homecenter(session, master, args.target, args.run_id)
+    exito_results, exito_discovery = scrape_exito(session, master, args.target, args.run_id)
 
     result_df = pd.DataFrame([asdict(result) for result in [*homecenter_results, *exito_results]])
     summary_df = (
@@ -730,12 +864,18 @@ def main() -> None:
     )
     analysis_sheets = build_analysis_sheets(result_df)
 
-    out_path = Path(args.out)
+    out_path = output_path_for_run(args.run_id, args.out)
+    history_dir = Path(args.history_dir)
+    history_df = load_previous_captures(history_dir, out_path)
+    change_sheets = build_change_tracking(result_df, history_df)
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with pd.ExcelWriter(out_path, engine="openpyxl") as writer:
         result_df.to_excel(writer, index=False, sheet_name="capturas_piloto")
         summary_df.to_excel(writer, index=False, sheet_name="resumen")
         for sheet_name, sheet_df in analysis_sheets.items():
+            sheet_df.to_excel(writer, index=False, sheet_name=sheet_name)
+        for sheet_name, sheet_df in change_sheets.items():
             sheet_df.to_excel(writer, index=False, sheet_name=sheet_name)
         homecenter_discovery.to_excel(writer, index=False, sheet_name="matches_homecenter")
         exito_discovery.to_excel(writer, index=False, sheet_name="matches_exito")
