@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.py[cod]
+
+# Archivos locales de entrada/salida potencialmente sensibles.
+Lista con SKUs.pdf
+data/*.xlsx
+output/*.xlsx
+output/~$*.xlsx
+
+# Sistema/editor
+.DS_Store
+.idea/
+.vscode/
