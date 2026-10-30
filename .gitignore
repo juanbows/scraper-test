@@ -2,13 +2,13 @@
 __pycache__/
 *.py[cod]
 
-# Archivos locales de entrada/salida potencialmente sensibles.
-Lista con SKUs.pdf
-data/*.xlsx
-output/*.xlsx
-output/capturas/*.xlsx
-output/~$*.xlsx
-output/*.log
+# Salidas locales: informes, logs y respaldos se generan en cada maquina.
+output/
+data/respaldos/
+*.sqlite-journal
+
+# Archivos temporales de Excel abiertos.
+~$*.xlsx
 
 # Sistema/editor
 .DS_Store

@@ -1,67 +1,177 @@
-# Scraper competitivo Henkel
+# Precios y promociones Henkel vs competencia en Homecenter
 
-Scraper piloto para levantar informacion publica de fichas de producto en Homecenter y Exito. El objetivo es comparar productos Henkel contra competencia por precio, promocion vinculada a producto y disponibilidad/stock cuando el retailer lo publica.
+Captura cada semana los precios y promociones publicados en homecenter.com.co para todos los productos Henkel (Loctite, Pattex, Sista, Ceresit, Tangit) y para la competencia de los mismos segmentos. Guarda cada captura en una base SQLite, exporta un Excel de precios y genera un Excel comparativo contra la semana anterior y las últimas 4 semanas.
 
-El scraper no agrega productos al carrito y no infiere datos privados. Si una promocion o stock numerico no aparece publicado en la ficha, la salida queda como no publicada.
+El repositorio ya incluye la **primera captura (jueves 29 de octubre de 2026, 422 productos: 70 Henkel y 352 de competencia)**, de modo que la corrida del lunes siguiente ya se compara contra ella.
 
-## Flujo
+## Contenido
 
-1. `scripts/extract_skus.py` extrae una maestra desde `Lista con SKUs.pdf` hacia `data/skus_extraidos.xlsx`.
-2. `scripts/scrape_pilot.py` busca fichas publicas en Homecenter y Exito, captura precio, promocion y disponibilidad.
-3. La salida se escribe en `output/piloto_scraper.xlsx`.
-
-## Campos principales
-
-- `precio_actual`: precio visible capturado desde schema.org o metadatos de producto.
-- `precio_antes`: precio anterior/lista solo si esta publicado.
-- `promo_tipo`: `sin_promo_publicada`, `descuento_directo`, `multicompra`, `combo`, `cupon`, `envio` o `promo_textual`.
-- `promo_descripcion`: texto visible asociado a la promocion del producto.
-- `stock_estado`: `disponible`, `agotado`, `preorden`, `publicado_sin_clasificar` o `no_publicado`.
-- `stock_cantidad`: cantidad numerica solo si el retailer la publica.
-- `fuente_precio`, `fuente_promocion`, `tipo_dato_stock`: trazabilidad del dato.
-- `calidad_dato`: resumen para auditar si el dato vino de precio/promocion/stock publicado.
-
-## Hojas analiticas
-
-- `capturas_piloto`: datos crudos por producto, retailer y fecha.
-- `resumen`: conteo de productos encontrados/no encontrados.
-- `analisis_promos`: productos y descuentos por retailer, categoria, grupo y tipo de promocion.
-- `analisis_stock`: disponibilidad y stock numerico publicado por retailer/categoria/grupo.
-- `comparativo_grupo`: comparativo Henkel vs competencia.
-- `brechas_precio`: diferencia de precio promedio Henkel contra competencia por retailer/categoria.
-- `matches_homecenter` y `matches_exito`: URLs descubiertas para auditoria.
-
-## Uso local
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python scripts/extract_skus.py
-python scripts/scrape_pilot.py --target 10
+```
+scripts/
+  ejecutar_lunes.py              Corrida semanal completa (lo que se programa cada lunes)
+  scrape_homecenter_henkel.py    Captura de precios y promociones -> base SQLite
+  historial.py                   Base de datos y exportación del Excel de precios
+  informe_semanal.py             Excel comparativo (y vista previa HTML para correo)
+data/
+  historial_homecenter.sqlite    Historial de todas las capturas
+  precios/                       Un Excel de precios por captura
+output/                          (no se versiona) informes, logs
 ```
 
-Los archivos de entrada y salida quedan ignorados por Git para evitar subir informacion local o generada.
+## Instalación (una sola vez por máquina)
 
-## Piloto 4 veces al dia
+Requiere Python 3.11 o superior y conexión a internet.
 
-El wrapper `scripts/run_pilot.sh` genera un `run_id` automatico, escribe logs en `output/scraper.log` y guarda cada Excel en `output/capturas/captura_<run_id>.xlsx`.
+Windows (PowerShell, dentro de la carpeta del proyecto):
 
-```bash
-chmod +x scripts/run_pilot.sh
-SCRAPER_TARGET=999 scripts/run_pilot.sh
+```powershell
+py -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
 ```
 
-Para programarlo con cron:
+Linux / macOS:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+## Uso semanal
+
+Un solo comando hace todo:
+
+```powershell
+.venv\Scripts\python scripts\ejecutar_lunes.py        # Windows
+.venv/bin/python scripts/ejecutar_lunes.py            # Linux / macOS
+```
+
+Hace tres pasos y deja un log en `output/logs/ejecucion_<fecha>.log`:
+
+1. **Captura** (10 a 20 minutos): recorre Homecenter y guarda la corrida en `data/historial_homecenter.sqlite`. Cada producto queda con su precio anterior y la variación frente a la captura previa.
+2. **Excel de precios**: `data/precios/precios_homecenter_<fecha_hora>.xlsx`, con todos los productos de la corrida.
+3. **Excel comparativo**: `output/informes/informe_henkel_homecenter_<fecha>.xlsx` y su vista previa HTML (pensada para el cuerpo de un correo).
+
+Opciones: `--sin-competencia` (solo Henkel, unos 4 minutos) y `--sin-informe` (solo captura y Excel de precios).
+
+### Programarlo cada lunes
+
+**Windows (Programador de tareas)**: Crear tarea básica, desencadenador semanal los lunes (por ejemplo 6:00 a. m.). Acción: iniciar un programa.
+- Programa: `C:\ruta\al\proyecto\.venv\Scripts\python.exe`
+- Argumentos: `scripts\ejecutar_lunes.py`
+- Iniciar en: `C:\ruta\al\proyecto`
+
+En las propiedades de la tarea, pestaña Configuración, marcar **"Ejecutar la tarea lo antes posible si no se ejecutó a la hora programada"**, para que corra apenas se encienda el equipo si estaba apagado el lunes temprano.
+
+**Linux (cron)**:
 
 ```cron
-0 8,12,16,20 * * * cd "/home/juanbows/EFICACIA SCRAPER PRECIOS" && SCRAPER_TARGET=999 scripts/run_pilot.sh
+0 6 * * 1 cd "/ruta/al/proyecto" && .venv/bin/python scripts/ejecutar_lunes.py
 ```
 
-Cada Excel incluye:
+### Guardar el historial en GitHub
 
-- `cambios_vs_anterior`: productos con cambios frente a la captura previa disponible.
-- `historial_resumen`: resumen por corrida y retailer.
-- `capturas_piloto`: datos crudos de la corrida.
+La base y los Excel de precios están versionados para poder mover el proyecto de máquina sin perder el historial. Después de cada corrida, si se quiere conservar en el repositorio:
 
-El piloto corre localmente en la maquina y no consume tokens. Solo consume tokens si se usa Codex/ChatGPT para modificar codigo, revisar salidas o analizar resultados.
+```bash
+git add data/
+git commit -m "Captura de precios <fecha>"
+git push
+```
+
+La base crece unos 300 KB por captura semanal.
+
+## Qué datos trae
+
+Cada fila del Excel de precios (hoja `precios`) y de la tabla `capturas` es un producto en una corrida. Las primeras columnas son las de comparación:
+
+| Columna | Qué es |
+|---|---|
+| `fecha`, `dia_semana`, `fecha_captura` | Día y hora de la captura |
+| `grupo` | `Henkel` o `Competencia` |
+| `marca`, `proveedor` | Marca y empresa que surte a Homecenter (agrupa marcas del mismo fabricante, por ejemplo Topex es de Soudal) |
+| `segmento`, `categoria` | Tipo de producto según Homecenter (por ejemplo "Siliconas de baños y cocinas") y categoría |
+| `nombre`, `contenido`, `url` | Nombre, presentación y link de la ficha |
+| `precio_normal` | Precio original (de lista, sin descuento) |
+| `precio_venta` | Precio que paga cualquier cliente en internet; si hay oferta, el precio con descuento |
+| `precio_cmr` | Precio pagando con tarjeta CMR, si existe |
+| `tiene_promocion` | Si hay alguna promoción vigente en la captura |
+| `promo_descripcion` | Resumen legible. Ejemplo: "Precio internet $13.900 (antes $17.900, -22,4%) hasta el 2026-11-03" o "Ahorra 10% comprando 5 Unidades (cada unidad a $42.210 llevando 5)" |
+| `descuento_pct`, `ahorro_valor` | Descuento frente al precio normal |
+| `promo_inicio`, `promo_fin` | Vigencia publicada del precio promocional |
+| `promo_adicional`, `precio_unitario_promo_cantidad` | Promoción por cantidad tal como la publica Homecenter y precio unitario resultante (calculado) |
+| `precio_unidad_medida`, `unidad_medida` | Precio por mililitro, gramo o unidad (lo calcula Homecenter); sirve para comparar presentaciones distintas |
+| `precio_normal_anterior`, `precio_venta_anterior`, `fecha_captura_anterior` | Precios del mismo producto en la captura anterior |
+| `variacion_precio_normal_pct`, `variacion_precio_venta_pct` | Cuánto cambió el precio frente a la captura anterior |
+| `stock_estado`, `disponible_domicilio`, `disponible_retiro_tienda`, `disponible_compra_tienda` | Disponibilidad por canal (Homecenter no publica cantidades) |
+
+Además: `evento` (badges como "Envío gratis" o "Black Days"), `promo_tipo`, `descuento_cmr_pct`, `badge_descuento`, `calificacion`, `num_resenas`, `atributos` (todos los atributos de la ficha: uso, color, secado, etc.), `product_id`, `sku`, `origen` y `observacion`. La hoja `resumen_marcas` agrupa por grupo y marca.
+
+## Cómo funciona
+
+1. **Productos Henkel**: recorre las páginas de marca `/homecenter-co/brand/<marca>/` (paginando con `?currentpage=N`) y descarta los productos patrocinados de otras marcas que Homecenter intercala.
+2. **Ficha de cada producto**: abre `/homecenter-co/product/<id>/` y lee el JSON `__NEXT_DATA__` con el que se dibuja la página. Los precios salen de los valores numéricos (`priceWithoutFormatting`) por tipo: `NORMAL`, `INTERNET`, `CMR` y precio por unidad. No se lee el texto visible, para evitar errores de formato.
+3. **Competencia automática por segmento**: de cada ficha Henkel toma el segmento ("Tipo") y la categoría superior. Recorre esa categoría filtrada por segmento (`?f.product.attribute.Tipo=...`) y abre la ficha de cada producto de otra marca. Si Henkel entra o sale de un segmento, la competencia se ajusta sola.
+4. Es Henkel si la marca es de Henkel o si el proveedor de la ficha es Henkel Colombiana.
+5. Si una ficha falla, usa los precios del listado y lo anota en `observacion`; un producto con error no detiene la corrida.
+
+Solo usa páginas permitidas por el `robots.txt` de Homecenter (marca, categoría y producto; no la búsqueda) y espera 1 segundo entre peticiones.
+
+## Excel comparativo
+
+`scripts/informe_semanal.py` compara la captura del día contra la de hace una semana (o contra la anterior disponible, si no hay una de hace 7 días) y contra la de hace 4 semanas.
+
+- `resumen`: indicadores de Henkel (productos, con descuento, descuento promedio y máximo, promociones por cantidad, agotados, variación del precio normal) y los hallazgos de la semana agrupados por tema.
+- `marcas`, `ofertas_vigentes`, `novedades_semana` (ofertas nuevas y terminadas, subidas y bajadas de precio normal, productos nuevos o retirados, cambios de stock).
+- `competencia_segmentos`: por segmento, productos Henkel y de competencia, precio mediano por unidad de cada lado, brecha y porcentaje con descuento. `competencia_ofertas` y `competencia_novedades`.
+- `tendencia_4_semanas` (con gráficos), `productos_4_semanas`, `historial_precios` (precio por captura; en azul las capturas con descuento) y `detalle_hoy` (todo, filtrable).
+
+Se puede generar en cualquier momento, para una fecha dada:
+
+```bash
+python scripts/informe_semanal.py                       # con la fecha de hoy
+python scripts/informe_semanal.py --fecha 2026-11-09
+```
+
+## Otros comandos
+
+```bash
+python scripts/scrape_homecenter_henkel.py              # solo la captura (guarda en la base)
+python scripts/scrape_homecenter_henkel.py --limite 3   # prueba rápida; no guarda en la base
+python scripts/historial.py corridas                    # lista las corridas y su estado
+python scripts/historial.py exportar --run-id 20261029_165833   # Excel de precios de una corrida
+```
+
+## Base de datos
+
+`data/historial_homecenter.sqlite` se puede abrir con DB Browser for SQLite.
+
+| Tabla | Una fila por | Contenido |
+|---|---|---|
+| `capturas` | producto y corrida | Todas las columnas descritas arriba. Clave primaria `(run_id, product_id)`; índices por fecha, producto y `(grupo, segmento)`. |
+| `corridas` | corrida | Inicio, fin, duración, productos Henkel y de competencia, fichas con error y `estado` (`completa`, `con_errores` o `fallida`, con el motivo en `detalle`). |
+
+Si el scraper agrega columnas nuevas, se añaden a la tabla sin perder el historial.
+
+```sql
+-- Henkel vs competencia en un segmento, última corrida
+SELECT grupo, marca, nombre, precio_normal, precio_venta, promo_descripcion, precio_unidad_medida, unidad_medida, url
+FROM capturas
+WHERE run_id = (SELECT run_id FROM corridas WHERE estado != 'fallida' ORDER BY inicio DESC LIMIT 1)
+  AND segmento = 'Siliconas de baños y cocinas'
+ORDER BY grupo DESC, precio_unidad_medida;
+
+-- Historial de precio de un producto
+SELECT fecha, precio_normal, precio_venta, promo_descripcion FROM capturas WHERE product_id = '409154' ORDER BY fecha_captura;
+```
+
+## Problemas frecuentes
+
+- **La corrida falló**: revisar `output/logs/ejecucion_<fecha>.log` y `python scripts/historial.py corridas`. Una corrida fallida queda registrada con el motivo y no afecta las anteriores; se puede volver a ejecutar.
+- **`PermissionError` al escribir un Excel (Windows)**: el archivo está abierto en Excel; cerrarlo y repetir.
+- **Muchos menos productos que la semana anterior**: el informe lo marca como alerta ("captura incompleta"). Suele ser un problema de red o un cambio en la página de Homecenter; repetir la captura y, si persiste, revisar el log.
+
+## Limitaciones conocidas
+
+- La competencia sigue la clasificación "Tipo" de Homecenter, que tiene categorías amplias ("Otros adhesivos") y, en plomería, nombres distintos para productos similares ("Soldadura PVC", "Pegante PVC"). Se puede filtrar por `segmento` en el Excel.
+- La brecha de precio por segmento compara medianas del precio por unidad; los empaques pequeños cuestan más por gramo, así que para comparaciones finas conviene filtrar presentaciones similares.
+- Si Homecenter cambia la estructura de sus páginas, la captura puede fallar o venir incompleta; el log y la tabla `corridas` lo muestran.
