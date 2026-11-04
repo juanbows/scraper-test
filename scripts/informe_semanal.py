@@ -160,6 +160,19 @@ def snapshot_at(df: pd.DataFrame, limit: datetime) -> Snapshot:
     return Snapshot(data, eligible.iloc[-1].to_pydatetime())
 
 
+def previous_capture(df: pd.DataFrame, current: Snapshot) -> Snapshot:
+    """Captura inmediatamente anterior a la actual, de un dia anterior (repetir la captura el mismo dia no cuenta)."""
+    if current.empty:
+        return Snapshot(df.iloc[0:0], None)
+    starts = df.groupby("run_id")["fecha_captura"].min().sort_values()
+    eligible = starts[starts.dt.date < current.moment.date()]
+    if eligible.empty:
+        return Snapshot(df.iloc[0:0], None)
+    run_id = eligible.index[-1]
+    data = df[df["run_id"] == run_id].drop_duplicates("product_id", keep="last")
+    return Snapshot(data, eligible.iloc[-1].to_pydatetime())
+
+
 def snapshot_of_run(df: pd.DataFrame, reference: Snapshot) -> Snapshot:
     if reference.empty:
         return Snapshot(df.iloc[0:0], None)
@@ -1107,13 +1120,13 @@ def build_report(db_path: Path, report_day: date) -> Report:
     current = snapshot_at(df, as_of)
     if current.empty:
         raise RuntimeError(f"No hay capturas hasta el {report_day.isoformat()}.")
-    previous = snapshot_at(df, as_of - WEEK)
-    if previous.empty:
-        older = df[df["fecha_captura"] < current.moment]
-        previous = snapshot_at(older, current.moment) if not older.empty else previous
+    # Siempre contra la captura anterior, sin importar cuantos dias hayan pasado (p. ej. 29-oct -> 4-nov -> 9-nov -> 16-nov).
+    previous = previous_capture(df, current)
     month_ago = snapshot_at(df, as_of - TREND_WEEKS * WEEK)
 
-    week_daily = daily(df[(df["fecha_captura"] > as_of - WEEK) & (df["fecha_captura"] <= as_of)])
+    # Capturas entre la anterior y la actual, para detectar ofertas o quiebres de stock que no se ven en ninguna de las dos.
+    window_start = previous.moment if previous.moment else as_of - WEEK
+    week_daily = daily(df[(df["fecha_captura"] >= window_start) & (df["fecha_captura"] <= as_of)])
     month_daily = daily(df[(df["fecha_captura"] > as_of - TREND_WEEKS * WEEK) & (df["fecha_captura"] <= as_of)])
     groups = brand_groups(current.data)
 
@@ -1126,7 +1139,7 @@ def build_report(db_path: Path, report_day: date) -> Report:
     current_all = snapshot_of_run(all_df, current)
     rivals_now = Snapshot(current_all.data[current_all.data["grupo"] == "Competencia"], current.moment)
     rivals_before = snapshot_of_run(rival_df, previous)
-    rival_week = daily(rival_df[(rival_df["fecha_captura"] > as_of - WEEK) & (rival_df["fecha_captura"] <= as_of)])
+    rival_week = daily(rival_df[(rival_df["fecha_captura"] >= window_start) & (rival_df["fecha_captura"] <= as_of)])
     rival_novelties = build_novelties(rivals_now, rivals_before, rival_week) if not rivals_before.empty else []
     segments = competition_by_segment(current_all.data)
     insights += [("Competencia", line) for line in competition_insights(segments, rivals_now, current, rival_novelties)]
