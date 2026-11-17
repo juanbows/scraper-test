@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monitor de precios Homecenter · Henkel</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <!-- Pantalla de carga: va en el HTML para que aparezca al instante, antes de que cargue el JavaScript. -->
+  <div id="splash" class="splash" role="status">
+    <div class="splash-inner">
+      <div class="splash-logos" aria-hidden="true">
+        <img src="assets/logo-henkel.png" alt="" class="logo-henkel">
+        <span class="brand-sep"></span>
+        <picture>
+          <source srcset="assets/logo-eficacia-oscuro.png" media="(prefers-color-scheme: dark)">
+          <img src="assets/logo-eficacia.png" alt="" class="logo-eficacia">
+        </picture>
+      </div>
+      <!-- Escena animada (ciclo de 4,4 s): productos que caen al estante, un escaner lee sus etiquetas, cada precio
+           vuela al grafico, se traza la linea de precio de venta contra el precio normal, aparece la oferta y crecen
+           las barras de comparacion con la competencia. Tiempos generados en styles.css. -->
+      <svg class="splash-scene" viewBox="0 0 440 200" aria-hidden="true">
+        <defs>
+          <linearGradient id="sp-beam" x1="0" x2="1" y1="0" y2="0">
+            <stop offset="0" class="sp-beam-edge"></stop>
+            <stop offset="0.5" class="sp-beam-mid"></stop>
+            <stop offset="1" class="sp-beam-edge"></stop>
+          </linearGradient>
+        </defs>
+        <g class="sp-scene">
+          <!-- Estante y productos -->
+          <rect class="sp-shelf" x="16" y="150" width="188" height="6" rx="3"></rect>
+          <g class="sp-prod sp-prod-0">
+            <rect class="sp-body" x="33" y="108" width="18" height="42" rx="3"></rect>
+            <rect class="sp-body" x="37" y="100" width="10" height="9" rx="2"></rect>
+            <rect class="sp-band sp-red" x="33" y="120" width="18" height="10"></rect>
+          </g>
+          <g class="sp-prod sp-prod-1">
+            <rect class="sp-body" x="76" y="96" width="16" height="54" rx="3"></rect>
+            <polygon class="sp-body" points="80,97 88,97 84,82"></polygon>
+            <rect class="sp-band sp-blue" x="76" y="110" width="16" height="12"></rect>
+          </g>
+          <g class="sp-prod sp-prod-2">
+            <rect class="sp-body" x="112" y="118" width="28" height="32" rx="3"></rect>
+            <rect class="sp-band sp-red" x="112" y="126" width="28" height="8"></rect>
+          </g>
+          <g class="sp-prod sp-prod-3">
+            <rect class="sp-body" x="159" y="104" width="18" height="46" rx="4"></rect>
+            <rect class="sp-body" x="162" y="96" width="12" height="9" rx="2"></rect>
+            <rect class="sp-band sp-blue" x="159" y="118" width="18" height="12"></rect>
+          </g>
+          <!-- Etiquetas de precio -->
+          <g class="sp-tag sp-tag-0"><rect x="28" y="161" width="28" height="15" rx="3"></rect><path d="M34 166.5h16M34 170.5h10"></path></g>
+          <g class="sp-tag sp-tag-1"><rect x="70" y="161" width="28" height="15" rx="3"></rect><path d="M76 166.5h16M76 170.5h10"></path></g>
+          <g class="sp-tag sp-tag-2"><rect x="112" y="161" width="28" height="15" rx="3"></rect><path d="M118 166.5h16M118 170.5h10"></path></g>
+          <g class="sp-tag sp-tag-3"><rect x="154" y="161" width="28" height="15" rx="3"></rect><path d="M160 166.5h16M160 170.5h10"></path></g>
+          <!-- Escaner -->
+          <g class="sp-scan">
+            <rect x="4" y="80" width="28" height="100" fill="url(#sp-beam)"></rect>
+            <rect class="sp-scan-line" x="16.5" y="80" width="3" height="100" rx="1.5"></rect>
+          </g>
+          <!-- Panel del grafico -->
+          <rect class="sp-panel" x="226" y="20" width="208" height="170" rx="12"></rect>
+          <rect class="sp-skel" x="242" y="34" width="70" height="7" rx="3.5"></rect>
+          <rect class="sp-skel" x="242" y="46" width="44" height="5" rx="2.5"></rect>
+          <line class="sp-grid" x1="244" x2="418" y1="66" y2="66"></line>
+          <line class="sp-grid" x1="244" x2="418" y1="96" y2="96"></line>
+          <line class="sp-axis" x1="244" x2="418" y1="130" y2="130"></line>
+          <path class="sp-normal" d="M262 76 L400 76" pathLength="100"></path>
+          <path class="sp-venta" d="M262 116 L308 116 L354 76 L400 116" pathLength="100"></path>
+          <circle class="sp-dot sp-dot-0" cx="262" cy="116" r="4.5"></circle>
+          <circle class="sp-dot sp-dot-1" cx="308" cy="116" r="4.5"></circle>
+          <circle class="sp-dot sp-dot-2" cx="354" cy="76" r="4.5"></circle>
+          <circle class="sp-dot sp-dot-3" cx="400" cy="116" r="4.5"></circle>
+          <g class="sp-badge">
+            <rect x="374" y="86" width="52" height="19" rx="9.5"></rect>
+            <text x="400" y="99" text-anchor="middle">Oferta</text>
+          </g>
+          <!-- Barras de comparacion (Henkel mas caro / mas barato) -->
+          <line class="sp-axis" x1="330" x2="330" y1="142" y2="182"></line>
+          <rect class="sp-bar sp-bar-0 sp-pos" x="330" y="145" width="48" height="8" rx="3"></rect>
+          <rect class="sp-bar sp-bar-1 sp-neg" x="296" y="158" width="34" height="8" rx="3"></rect>
+          <rect class="sp-bar sp-bar-2 sp-pos" x="330" y="171" width="24" height="8" rx="3"></rect>
+        </g>
+      </svg>
+      <div class="splash-title">Monitor de precios Homecenter</div>
+      <div class="splash-msgs" aria-hidden="true">
+        <span>Recorriendo Homecenter…</span>
+        <span>Armando el historial de precios…</span>
+        <span>Comparando con la competencia…</span>
+      </div>
+      <span class="sr-only">Cargando el informe…</span>
+      <p class="splash-slow">Está tardando más de lo normal. Revisa tu conexión a internet.</p>
+    </div>
+  </div>
+
+  <div id="app">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="app-title">
+          <strong>Monitor de precios Homecenter</strong>
+          <span>Henkel y competencia por segmento</span>
+        </div>
+        <div class="logos" data-logos></div>
+      </div>
+    </header>
+    <nav class="tabs" aria-label="Secciones">
+      <div class="tabs-inner" role="tablist">
+        <button class="tab" role="tab" type="button" data-tab="informe" id="tab-informe" aria-controls="view-informe">Informe</button>
+        <button class="tab" role="tab" type="button" data-tab="precios" id="tab-precios" aria-controls="view-precios">Precios</button>
+        <button class="tab" role="tab" type="button" data-tab="descargas" id="tab-descargas" aria-controls="view-descargas">Descargas</button>
+      </div>
+    </nav>
+    <main>
+      <section class="view" id="view-informe" role="tabpanel" aria-labelledby="tab-informe"></section>
+      <section class="view" id="view-precios" role="tabpanel" aria-labelledby="tab-precios" hidden></section>
+      <section class="view" id="view-descargas" role="tabpanel" aria-labelledby="tab-descargas" hidden></section>
+    </main>
+  </div>
+
+  <div id="drawer-root"></div>
+  <div id="toast-root" aria-live="polite"></div>
+</body>
+</html>

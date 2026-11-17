@@ -288,7 +288,7 @@ def build_novelties(current: Snapshot, previous: Snapshot, week_daily: pd.DataFr
                 antes=row["precio_normal"],
                 ahora=offer_days["precio_venta"].min(),
                 variacion_pct=-offer_days["descuento_efectivo"].max(),
-                detalle=f"Descuento {pct(offer_days['descuento_efectivo'].max())} del {short_date(offer_days['fecha'].min())} al {short_date(offer_days['fecha'].max())}; no aparece en las capturas del lunes",
+                detalle=f"Descuento {pct(offer_days['descuento_efectivo'].max())} del {short_date(offer_days['fecha'].min())} al {short_date(offer_days['fecha'].max())}; no aparece en las capturas semanales",
             )
         out_days = group[group["agotado"]]
         if not out_days.empty and product_id not in out_now | out_before:
@@ -552,7 +552,7 @@ def build_insights(
     if by_type.get("Oferta relámpago"):
         items = by_type["Oferta relámpago"]
         details = [f"{short_name(item.producto, 40)} ({item.detalle.split(';')[0].lower()})" for item in items]
-        add("Ofertas", f"Ofertas relámpago que no aparecen en la foto del lunes: {name_list(details)}.")
+        add("Ofertas", f"Ofertas relámpago que no aparecen en las capturas semanales: {name_list(details)}.")
 
     if not current.empty:
         offers = current.data[current.data["en_oferta"]].sort_values("descuento_efectivo", ascending=False)

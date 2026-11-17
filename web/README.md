@@ -1,0 +1,64 @@
+# Monitor de precios Homecenter (web)
+
+Interfaz web para consultar la base de Supabase (esquema `precios`). Es un sitio estático: HTML, CSS y JavaScript, sin compilación. Las librerías se cargan desde CDN: `supabase-js` (jsDelivr) y SheetJS (cdn.sheetjs.com, solo al descargar).
+
+## Secciones
+
+| Sección | Qué muestra |
+|---|---|
+| **Informe** (inicio) | Indicadores Henkel con su cambio frente a la captura anterior, tendencia del % del portafolio con descuento, hallazgos de la semana, novedades (Henkel y competencia) y la brecha de precio por segmento. Con "Más reciente" seleccionado se actualiza solo: cada 5 minutos, y al volver a la pestaña, revisa si hay una captura nueva. Si la hay, recarga y muestra un aviso. |
+| **Precios** | Todos los productos de la última captura, con filtros por grupo, marca, segmento, texto y "solo con promoción", y columnas ordenables. Al tocar un producto se abre su historial: gráfico de precio de venta y precio normal por captura, más la tabla. "Descargar esta vista" baja a Excel lo que está filtrado. |
+| **Descargas** | Un Excel por captura: hojas `precios`, `promociones`, `indicadores`, `hallazgos`, `novedades` y `competencia`. También "Historial completo", con todas las capturas en una hoja. |
+
+## Archivos
+
+- `index.html`, `styles.css`, `app.js`: la aplicación.
+- `config.js`: URL del proyecto y clave *publishable* de Supabase, esquema, minutos entre revisiones y rutas de los logos.
+- `assets/`: logos (ver [assets/LEEME.md](assets/LEEME.md)).
+
+## Probar en el equipo
+
+```bash
+cd web
+python3 -m http.server 8000
+# abrir http://localhost:8000
+```
+
+Tiene que abrirse desde un servidor (`http://`), no con doble clic sobre `index.html`. Los módulos de JavaScript no cargan desde `file://`.
+
+## Acceso
+
+La web **no pide inicio de sesión**: entra quien tenga el enlace.
+
+- **Qué puede hacer quien entra**: solo leer. RLS da `SELECT` a los roles `anon` y `authenticated`, y la escritura queda únicamente para `cargador_precios`. Intentar escribir con la clave de la web responde `permission denied`.
+- **El enlace equivale al acceso**: cualquiera que lo tenga, o que lo reciba reenviado, ve todo el informe y puede descargar el historial.
+- **La clave *publishable* de `config.js` también da lectura** a todo el esquema `precios` a través de la API, aunque no se use la web. Por eso el repositorio que la contiene debe ser privado.
+- **La página no se indexa**: tiene `noindex, nofollow`, así que los buscadores no deberían mostrarla, pero eso no impide que alguien con el enlace entre.
+- **Para volver a exigir inicio de sesión**: quitar `anon` de `db/supabase.sql` (los GRANT y la política `lectura_web`), aplicarlo y crear los usuarios en *Authentication → Users*. Haría falta además volver a poner la pantalla de ingreso en la web.
+
+## Seguridad
+
+- Los textos que vienen de Homecenter (nombres de producto, promociones) se insertan siempre como texto, nunca como HTML.
+- Los enlaces a productos solo se aceptan si apuntan a `https://www.homecenter.com.co/`.
+
+## Publicarla
+
+Sirve cualquier hosting de sitios estáticos. Se publica la carpeta `web/` tal cual.
+
+- **Vercel**: desde `web/`, ejecutar `vercel deploy --prod`.
+- **Netlify**: arrastrar la carpeta `web/`.
+- **GitHub Pages**: publicar la carpeta `web/`.
+- **Azure Static Web Apps**: si la empresa está en Azure.
+
+Debe quedar en una cuenta de la empresa, igual que el proyecto de Supabase.
+
+## Diseño
+
+- **Estilo**: ejecutivo. Fondo neutro, tarjetas blancas, un solo acento azul (`--accent`). Los colores de marca solo aparecen en los logos.
+- **Modo oscuro**: sigue el del sistema operativo. Cada color tiene su valor oscuro en `styles.css`.
+- **Gráficos**:
+  - Líneas de 2 px y marcadores de 8 px con anillo del color de fondo.
+  - Leyenda cuando hay dos series.
+  - Recuadro emergente con línea vertical que se puede recorrer con el mouse y con las flechas del teclado.
+  - Tabla con los mismos datos al lado de cada gráfico.
+- **Colores de la brecha**: rojo cuando Henkel es más caro y azul cuando es más barato. La paleta se validó para daltonismo en modo claro y oscuro.

@@ -1,17 +1,22 @@
 # Precios y promociones Henkel vs competencia en Homecenter
 
-Captura cada semana los precios y promociones publicados en homecenter.com.co para todos los productos Henkel (Loctite, Pattex, Sista, Ceresit, Tangit) y para la competencia de los mismos segmentos. Guarda cada captura en una base SQLite, exporta un Excel de precios y genera un Excel comparativo contra la semana anterior y las últimas 4 semanas.
+Captura cada semana los precios y promociones publicados en homecenter.com.co para todos los productos Henkel (Loctite, Pattex, Sista, Ceresit, Tangit) y para la competencia de los mismos segmentos. Guarda cada captura en una base SQLite, exporta un Excel de precios y genera un Excel comparativo contra la captura anterior y las últimas 4 semanas.
 
-El repositorio ya incluye la **primera captura (jueves 29 de octubre de 2026, 422 productos: 70 Henkel y 352 de competencia)**, de modo que la corrida del lunes siguiente ya se compara contra ella.
+La corrida es **semanal, los martes**. El repositorio incluye la primera captura (jueves 29 de octubre de 2026, 422 productos: 70 Henkel y 352 de competencia) y las siguientes.
 
 ## Contenido
 
 ```
 scripts/
-  ejecutar_lunes.py              Corrida semanal completa (lo que se programa cada lunes)
+  ejecutar_semanal.py            Corrida semanal completa: captura + Excel de precios + informe
+  corrida_semanal.sh             Lanzador para cron: corre ejecutar_semanal.py una vez por semana (martes)
   scrape_homecenter_henkel.py    Captura de precios y promociones -> base SQLite
   historial.py                   Base de datos y exportación del Excel de precios
   informe_semanal.py             Excel comparativo (y vista previa HTML para correo)
+  cargar_supabase.py             Sube las corridas a la base de la web (Supabase)
+db/
+  schema.sql, supabase.sql       Modelo de datos de la web y permisos en Supabase (ver db/README.md)
+web/                             Interfaz web: informe, precios con historial y descargas (ver web/README.md)
 data/
   historial_homecenter.sqlite    Historial de todas las capturas
   precios/                       Un Excel de precios por captura
@@ -41,32 +46,37 @@ python3 -m venv .venv
 Un solo comando hace todo:
 
 ```powershell
-.venv\Scripts\python scripts\ejecutar_lunes.py        # Windows
-.venv/bin/python scripts/ejecutar_lunes.py            # Linux / macOS
+.venv\Scripts\python scripts\ejecutar_semanal.py        # Windows
+.venv/bin/python scripts/ejecutar_semanal.py            # Linux / macOS
 ```
 
-Hace tres pasos y deja un log en `output/logs/ejecucion_<fecha>.log`:
+Hace cuatro pasos y deja un log en `output/logs/ejecucion_<fecha>.log`:
 
-1. **Captura** (10 a 20 minutos): recorre Homecenter y guarda la corrida en `data/historial_homecenter.sqlite`. Cada producto queda con su precio anterior y la variación frente a la captura previa.
+1. **Captura** (25 a 40 minutos): recorre Homecenter y guarda la corrida en `data/historial_homecenter.sqlite`. Cada producto queda con su precio anterior y la variación frente a la captura previa.
 2. **Excel de precios**: `data/precios/precios_homecenter_<fecha_hora>.xlsx`, con todos los productos de la corrida.
 3. **Excel comparativo**: `output/informes/informe_henkel_homecenter_<fecha>.xlsx` y su vista previa HTML (pensada para el cuerpo de un correo).
+4. **Carga a la base de la web (Supabase)**: sube la corrida, sus promociones y el informe con `scripts/cargar_supabase.py`. Solo corre si existe el archivo `.env` con la conexión; ver [db/README.md](db/README.md).
 
-Opciones: `--sin-competencia` (solo Henkel, unos 4 minutos) y `--sin-informe` (solo captura y Excel de precios).
+Opciones: `--sin-competencia` (solo Henkel, unos 4 minutos), `--sin-informe` (solo captura y Excel de precios) y `--sin-web` (no sube a Supabase).
 
-### Programarlo cada lunes
+### Programarlo cada martes
 
-**Windows (Programador de tareas)**: Crear tarea básica, desencadenador semanal los lunes (por ejemplo 6:00 a. m.). Acción: iniciar un programa.
-- Programa: `C:\ruta\al\proyecto\.venv\Scripts\python.exe`
-- Argumentos: `scripts\ejecutar_lunes.py`
-- Iniciar en: `C:\ruta\al\proyecto`
-
-En las propiedades de la tarea, pestaña Configuración, marcar **"Ejecutar la tarea lo antes posible si no se ejecutó a la hora programada"**, para que corra apenas se encienda el equipo si estaba apagado el lunes temprano.
-
-**Linux (cron)**:
+**Linux / WSL (cron)**: cron corre `scripts/corrida_semanal.sh` los martes a las 9:00 a. m. El script lanza `ejecutar_semanal.py`, salvo que ese mismo día ya haya una captura completa o con errores, o que haya otra corrida en curso. La salida queda en `output/logs/cron.log`.
 
 ```cron
-0 6 * * 1 cd "/ruta/al/proyecto" && .venv/bin/python scripts/ejecutar_lunes.py
+0 9 * * 2 "/ruta/al/proyecto/scripts/corrida_semanal.sh"
 ```
+
+Para cambiar el día o la hora, editar esa línea con `crontab -e` (el último campo es el día: 1 = lunes … 7 = domingo).
+
+Cron no recupera corridas perdidas: si a las 9:00 del martes el equipo (o WSL) está apagado, esa semana no hay captura automática y hay que correr `ejecutar_semanal.py` a mano.
+
+**Windows (Programador de tareas)**: Crear tarea básica, desencadenador semanal los martes (por ejemplo 6:00 a. m.). Acción: iniciar un programa.
+- Programa: `C:\ruta\al\proyecto\.venv\Scripts\python.exe`
+- Argumentos: `scripts\ejecutar_semanal.py`
+- Iniciar en: `C:\ruta\al\proyecto`
+
+En las propiedades de la tarea, pestaña Configuración, marcar **"Ejecutar la tarea lo antes posible si no se ejecutó a la hora programada"**, para que corra apenas se encienda el equipo si estaba apagado el martes temprano.
 
 ### Guardar el historial en GitHub
 
@@ -118,7 +128,7 @@ Solo usa páginas permitidas por el `robots.txt` de Homecenter (marca, categorí
 
 ## Excel comparativo
 
-`scripts/informe_semanal.py` compara la captura del día contra la de hace una semana (o contra la anterior disponible, si no hay una de hace 7 días) y contra la de hace 4 semanas.
+`scripts/informe_semanal.py` compara la captura del día contra la captura inmediatamente anterior, sin importar cuántos días hayan pasado, y contra la de hace 4 semanas. Una captura repetida el mismo día no cuenta como anterior: se compara contra la del día previo.
 
 - `resumen`: indicadores de Henkel (productos, con descuento, descuento promedio y máximo, promociones por cantidad, agotados, variación del precio normal) y los hallazgos de la semana agrupados por tema.
 - `marcas`, `ofertas_vigentes`, `novedades_semana` (ofertas nuevas y terminadas, subidas y bajadas de precio normal, productos nuevos o retirados, cambios de stock).

@@ -14,3 +14,6 @@ data/respaldos/
 .DS_Store
 .idea/
 .vscode/
+
+# Credenciales locales (conexion a Supabase)
+.env
