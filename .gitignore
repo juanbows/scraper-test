@@ -17,3 +17,6 @@ data/respaldos/
 
 # Credenciales locales (conexion a Supabase)
 .env
+
+# Metadatos de Windows al copiar archivos descargados a WSL
+*:Zone.Identifier

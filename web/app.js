@@ -96,15 +96,6 @@ const tsLocal = (ts) => (ts ? new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, y
 const TS_KEYS = new Set(['oferta_vigente_hasta', 'vigente_desde', 'vigente_hasta']);
 const safeUrl = (url) => (typeof url === 'string' && url.startsWith('https://www.homecenter.com.co/') ? url : null);
 
-function nextCapture(now = new Date()) {
-  const next = new Date(now);
-  next.setHours(9, 0, 0, 0);
-  const days = (2 - now.getDay() + 7) % 7; // martes
-  next.setDate(now.getDate() + days);
-  if (next <= now) next.setDate(next.getDate() + 7);
-  return next;
-}
-
 function toast(message) {
   const root = document.getElementById('toast-root');
   root.replaceChildren(h('div', { class: 'toast' }, message));
@@ -324,7 +315,6 @@ const TOPICS = ['Resumen', 'Ofertas', 'Precios', 'Competencia', 'Promociones por
 const TOPIC_ICONS = {
   Resumen: 'summary', Ofertas: 'tag', Precios: 'trend', Competencia: 'target', 'Promociones por cantidad': 'layers', 'Portafolio y stock': 'box',
 };
-const ITEMS_VISIBLE = 3;
 
 // Resalta cifras dentro del texto (precios, porcentajes, "3 de 4"). Todo se inserta como texto, nunca como HTML.
 const FIGURES = /(\$\s?\d[\d.]*(?:,\d+)?(?:\/[a-záéíóú]+)?|[+\-−]?\d+(?:,\d+)?\s?%|\b\d+ de \d+\b)/g;
@@ -349,22 +339,12 @@ function insightItems(texts) {
 
 function insightCard(topic, texts) {
   const items = insightItems(texts);
-  const card = h('section', { class: 'insight-card', 'aria-label': topic });
-  let expanded = false;
-  const draw = () => {
-    const hidden = items.length - ITEMS_VISIBLE;
-    card.replaceChildren(...[
-      h('header', { class: 'insight-head' },
-        h('span', { class: 'insight-icon' }, icon(TOPIC_ICONS[topic] || 'summary')),
-        h('h4', {}, topic),
-        h('span', { class: 'insight-count' }, `${items.length}`)),
-      h('ul', { class: 'insight-list' }, expanded ? items : items.slice(0, ITEMS_VISIBLE)),
-      hidden > 0 ? h('button', { class: 'link-btn', type: 'button', 'aria-expanded': String(expanded), onclick: () => { expanded = !expanded; draw(); } },
-        expanded ? 'Ver menos' : `Ver ${hidden} más`) : null,
-    ].filter(Boolean));
-  };
-  draw();
-  return card;
+  return h('section', { class: 'insight-card', 'aria-label': topic },
+    h('header', { class: 'insight-head' },
+      h('span', { class: 'insight-icon' }, icon(TOPIC_ICONS[topic] || 'summary')),
+      h('h4', {}, topic),
+      h('span', { class: 'insight-count' }, `${items.length}`)),
+    h('ul', { class: 'insight-list' }, items));
 }
 
 function insightsSection(hallazgos) {
@@ -423,17 +403,16 @@ async function renderInforme() {
   const variacion = indicator(informe, 'Variación promedio del precio normal (mismos productos)');
 
   const select = h('select', { class: 'select', id: 'informe-select', 'aria-label': 'Informe a mostrar' },
-    h('option', { value: 'auto' }, 'Más reciente (se actualiza solo)'),
+    h('option', { value: 'auto' }, 'Más reciente'),
     state.informes.map((i) => h('option', { value: i.id }, `Informe del ${fmtMedium(i.corrida.fecha)}`)));
   select.value = String(state.selectedInforme);
   select.addEventListener('change', () => { state.selectedInforme = select.value; renderInforme(); });
 
-  const next = nextCapture();
   const head = h('div', { class: 'page-head' },
     h('div', {},
       h('h2', {}, `Informe semanal · ${fmtLong(informe.corrida.fecha)}`),
       h('p', {}, informe.anterior
-        ? `Comparado con la captura del ${fmtLong(informe.anterior.fecha)}. Próxima captura: ${fmtMedium(next.toISOString())}, 9:00 a. m.`
+        ? `Comparado con la captura del ${fmtLong(informe.anterior.fecha)}.`
         : 'Primera captura: todavía no hay una anterior para comparar.')),
     h('div', { class: 'actions' }, select));
 

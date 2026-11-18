@@ -17,3 +17,5 @@ Todos tienen fondo transparente y van directamente sobre el encabezado, sin recu
 2. Recortarlo justo al borde, porque con margen se ve más pequeño que el otro.
 3. Si tiene partes negras, preparar también una versión para modo oscuro.
 4. Actualizar las rutas en `web/config.js`.
+
+**Originales**: los archivos tal como se entregaron están en `originales/` (`logo-henkel-original.png` y `logo-eficacia-claro-original.jpeg`). Las versiones de arriba se generaron a partir de ellos.
