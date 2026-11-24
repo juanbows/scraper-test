@@ -6,7 +6,7 @@ Interfaz web para consultar la base de Supabase (esquema `precios`). Es un sitio
 
 | Sección | Qué muestra |
 |---|---|
-| **Informe** (inicio) | Indicadores Henkel con su cambio frente a la captura anterior, tendencia del % del portafolio con descuento, hallazgos de la semana, novedades (Henkel y competencia) y la brecha de precio por segmento. Con "Más reciente" seleccionado se actualiza solo: cada 5 minutos, y al volver a la pestaña, revisa si hay una captura nueva. Si la hay, recarga y muestra un aviso. |
+| **Informe** (inicio) | Resumen para leer por encima, en una sola columna como el cuerpo del correo: indicadores Henkel frente a la captura anterior y hace 4 semanas, lo más importante por tema, ofertas y promociones Henkel vigentes, novedades, competencia por segmento, ofertas de la competencia y tendencia por captura. Con "Más reciente" seleccionado se actualiza solo: revisa cada 5 minutos, y al volver a la pestaña, si hay una captura nueva. |
 | **Precios** | Todos los productos de la última captura, con filtros por grupo, marca, segmento, texto y "solo con promoción", y columnas ordenables. Al tocar un producto se abre su historial: gráfico de precio de venta y precio normal por captura, más la tabla. "Descargar esta vista" baja a Excel lo que está filtrado. |
 | **Descargas** | Un Excel por captura: hojas `precios`, `promociones`, `indicadores`, `hallazgos`, `novedades` y `competencia`. También "Historial completo", con todas las capturas en una hoja. |
 
@@ -41,16 +41,22 @@ La web **no pide inicio de sesión**: entra quien tenga el enlace.
 - Los textos que vienen de Homecenter (nombres de producto, promociones) se insertan siempre como texto, nunca como HTML.
 - Los enlaces a productos solo se aceptan si apuntan a `https://www.homecenter.com.co/`.
 
-## Publicarla
+## Publicación (Vercel)
 
-Sirve cualquier hosting de sitios estáticos. Se publica la carpeta `web/` tal cual.
+- **Dirección**: https://monitor-precios-henkel.vercel.app (proyecto `monitor-precios-henkel` en la cuenta `juanbows-projects` de Vercel).
+- **Los datos se actualizan solos**: la página lee directamente de Supabase. Solo hay que volver a publicar si cambia el código de la web:
 
-- **Vercel**: desde `web/`, ejecutar `vercel deploy --prod`.
-- **Netlify**: arrastrar la carpeta `web/`.
-- **GitHub Pages**: publicar la carpeta `web/`.
-- **Azure Static Web Apps**: si la empresa está en Azure.
+```bash
+cd web
+vercel deploy --prod
+```
 
-Debe quedar en una cuenta de la empresa, igual que el proyecto de Supabase.
+- **Qué se sube**: `.vercelignore` deja fuera `servir.py`, este README, los logos originales y los archivos `.env*`.
+- **Cabeceras**: `vercel.json` agrega `X-Robots-Tag: noindex` (no indexar) y `Cache-Control` para que siempre se vea la última versión.
+- **Vínculo local**: `vercel link` crea `web/.vercel/` y `web/.env.local`, que tienen el token de Vercel y no se versionan.
+- **Traspaso**: el proyecto está en una cuenta personal. Hay que transferirlo a una cuenta de la empresa (*Settings → General → Transfer Project*), junto con Supabase y GitHub.
+
+Para verla en el equipo sin publicar: `python3 servir.py` desde `web/` (servidor local sin caché).
 
 ## Diseño
 

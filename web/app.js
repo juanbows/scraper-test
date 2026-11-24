@@ -14,7 +14,6 @@ const state = {
   latest: null,
   selectedInforme: 'auto',
   informeCache: new Map(),
-  novedadGrupo: 'Henkel',
   filters: { q: '', grupo: 'Henkel', marca: '', segmento: '', soloPromo: false },
   sort: { key: 'segmento', dir: 1 },
   timer: null,
@@ -51,12 +50,6 @@ function icon(name) {
     close: ['M6 6l12 12', 'M18 6L6 18'],
     alert: ['M12 3l10 18H2L12 3z', 'M12 10v5', 'M12 18v.01'],
     external: ['M14 4h6v6', 'M20 4l-9 9', 'M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'],
-    summary: ['M4 20V11', 'M10 20V5', 'M16 20v-7', 'M21 20H3'],
-    tag: ['M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z', 'M7.5 7.5h.01'],
-    trend: ['M3 17l6-6 4 4 8-8', 'M14 7h7v7'],
-    target: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z', 'M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z'],
-    layers: ['M12 3l9 5-9 5-9-5 9-5z', 'M3 13l9 5 9-5', 'M3 17.5l9 5 9-5'],
-    box: ['M21 8l-9-5-9 5v8l9 5 9-5V8z', 'M3 8l9 5 9-5', 'M12 13v8'],
   };
   return s('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
     paths[name].map((d) => s('path', { d })));
@@ -309,12 +302,9 @@ async function checkForUpdates() {
   }
 }
 
-// ---------------------------------------------------------------- informe
+// ---------------------------------------------------------------- informe (formato correo: una columna para leer por encima)
 
 const TOPICS = ['Resumen', 'Ofertas', 'Precios', 'Competencia', 'Promociones por cantidad', 'Portafolio y stock'];
-const TOPIC_ICONS = {
-  Resumen: 'summary', Ofertas: 'tag', Precios: 'trend', Competencia: 'target', 'Promociones por cantidad': 'layers', 'Portafolio y stock': 'box',
-};
 
 // Resalta cifras dentro del texto (precios, porcentajes, "3 de 4"). Todo se inserta como texto, nunca como HTML.
 const FIGURES = /(\$\s?\d[\d.]*(?:,\d+)?(?:\/[a-záéíóú]+)?|[+\-−]?\d+(?:,\d+)?\s?%|\b\d+ de \d+\b)/g;
@@ -322,42 +312,18 @@ function richText(text) {
   return String(text).split(FIGURES).map((part, i) => (i % 2 ? h('strong', {}, part) : part));
 }
 
-// "X tuvo descuento en 3 de 4 capturas ...: el descuento podría estar funcionando como precio habitual." -> se agrupan en un solo punto.
+// Los avisos de "descuento casi permanente" se agrupan en un solo punto.
 const RECURRING = /^(.+?) tuvo descuento en (\d+) de (\d+) capturas de las últimas \d+ semanas: el descuento podría estar funcionando como precio habitual\.$/;
-
-function insightItems(texts) {
+function topicLines(texts) {
   const recurring = texts.map((t) => t.match(RECURRING)).filter(Boolean);
-  const items = texts.filter((t) => !RECURRING.test(t)).map((t) => h('li', { class: 'insight-item' }, richText(t)));
+  const lines = texts.filter((t) => !RECURRING.test(t)).map((t) => richText(t));
   if (recurring.length) {
-    items.push(h('li', { class: 'insight-item' },
-      h('div', {}, h('strong', {}, `${recurring.length} ${recurring.length === 1 ? 'producto' : 'productos'}`),
-        ' con descuento casi permanente en las últimas capturas: podría estar funcionando como su precio habitual.'),
-      h('div', { class: 'chips' }, recurring.map((m) => h('span', { class: 'chip' }, m[1], h('b', {}, ` · ${m[2]} de ${m[3]}`))))));
+    lines.push([
+      h('strong', {}, `${recurring.length} ${recurring.length === 1 ? 'producto' : 'productos'}`),
+      ` con descuento casi permanente (podría ser su precio habitual): ${recurring.map((m) => `${m[1]} (${m[2]} de ${m[3]})`).join(', ')}.`,
+    ]);
   }
-  return items;
-}
-
-function insightCard(topic, texts) {
-  const items = insightItems(texts);
-  return h('section', { class: 'insight-card', 'aria-label': topic },
-    h('header', { class: 'insight-head' },
-      h('span', { class: 'insight-icon' }, icon(TOPIC_ICONS[topic] || 'summary')),
-      h('h4', {}, topic),
-      h('span', { class: 'insight-count' }, `${items.length}`)),
-    h('ul', { class: 'insight-list' }, items));
-}
-
-function insightsSection(hallazgos) {
-  const byTopic = (topic) => hallazgos.filter((x) => x.tema === topic).map((x) => x.texto);
-  const summary = byTopic('Resumen');
-  const topics = TOPICS.filter((t) => t !== 'Resumen' && byTopic(t).length);
-  return h('section', { class: 'insights', 'aria-labelledby': 'insights-title' },
-    h('h3', { class: 'section-title', id: 'insights-title' }, 'Lo más importante de la semana'),
-    summary.length ? h('div', { class: 'insight-lead' },
-      h('span', { class: 'insight-icon is-lead' }, icon('summary')),
-      h('div', {}, summary.map((t) => h('p', {}, richText(t))))) : null,
-    topics.length ? h('div', { class: 'insight-grid' }, topics.map((t) => insightCard(t, byTopic(t))))
-      : h('p', { class: 'muted' }, 'Sin hallazgos para esta captura.'));
+  return lines;
 }
 
 function currentInforme() {
@@ -369,11 +335,8 @@ function indicator(informe, name) {
   return informe?.indicadores?.filas?.find((row) => row.indicador === name) || {};
 }
 
-function kpiTile(label, value, delta, sub) {
-  return h('div', { class: 'card kpi' },
-    h('span', { class: 'kpi-label' }, label),
-    h('span', { class: 'kpi-value' }, value),
-    h('span', { class: 'kpi-delta' }, delta, sub ? h('span', {}, ` · ${sub}`) : null));
+function mailSection(title, ...content) {
+  return h('section', { class: 'mail-section' }, h('h3', {}, title), ...content);
 }
 
 async function renderInforme() {
@@ -394,119 +357,32 @@ async function renderInforme() {
   }
   view.classList.remove('is-refreshing');
 
-  const prevLabel = informe.anterior ? `vs ${fmtShort(informe.anterior.fecha)}` : 'sin captura anterior';
-  const deltaText = (value, fmt) => (value == null ? h('span', {}, prevLabel) : h('span', {}, h('strong', {}, fmt(value)), ` ${prevLabel}`));
-  const descuento = indicator(informe, 'Productos con descuento');
-  const portafolio = indicator(informe, '% del portafolio con descuento');
-  const promedio = indicator(informe, 'Descuento promedio de las ofertas');
-  const publicados = indicator(informe, 'Productos publicados');
-  const variacion = indicator(informe, 'Variación promedio del precio normal (mismos productos)');
-
   const select = h('select', { class: 'select', id: 'informe-select', 'aria-label': 'Informe a mostrar' },
     h('option', { value: 'auto' }, 'Más reciente'),
     state.informes.map((i) => h('option', { value: i.id }, `Informe del ${fmtMedium(i.corrida.fecha)}`)));
   select.value = String(state.selectedInforme);
   select.addEventListener('change', () => { state.selectedInforme = select.value; renderInforme(); });
 
-  const head = h('div', { class: 'page-head' },
+  const head = h('header', { class: 'mail-head' },
     h('div', {},
       h('h2', {}, `Informe semanal · ${fmtLong(informe.corrida.fecha)}`),
-      h('p', {}, informe.anterior
-        ? `Comparado con la captura del ${fmtLong(informe.anterior.fecha)}.`
-        : 'Primera captura: todavía no hay una anterior para comparar.')),
-    h('div', { class: 'actions' }, select));
+      h('p', {}, informe.anterior ? `Comparado con la captura del ${fmtLong(informe.anterior.fecha)}.` : 'Primera captura: todavía no hay una anterior para comparar.')),
+    select);
 
   const alerts = detail.hallazgos.filter((x) => x.tema === 'Alerta')
-    .map((x) => h('div', { class: 'alert', role: 'note' }, icon('alert'), h('div', {}, h('strong', {}, 'Revisar: '), x.texto)));
+    .map((x) => h('div', { class: 'alert mail-alert', role: 'note' }, icon('alert'), h('div', {}, h('strong', {}, 'Revisar: '), x.texto)));
 
-  const kpis = h('div', { class: 'kpis' },
-    kpiTile('Productos Henkel con descuento', descuento.hoy != null ? INT.format(descuento.hoy) : '–',
-      deltaText(descuento.cambio, (v) => signed(v, '', 0)), publicados.hoy != null ? `de ${INT.format(publicados.hoy)} publicados` : null),
-    kpiTile('% del portafolio con descuento', pct(portafolio.hoy), deltaText(portafolio.cambio, (v) => signed(v, ' pp'))),
-    kpiTile('Descuento promedio de las ofertas', pct(promedio.hoy), deltaText(promedio.cambio, (v) => signed(v, ' pp'))),
-    kpiTile('Variación del precio normal', signed(variacion.cambio), h('span', {}, `mismos productos, ${prevLabel}`)),
-  );
+  // Solo el texto, como el cuerpo del correo de antes: lo mas importante por tema.
+  const groups = TOPICS.map((t) => [t, detail.hallazgos.filter((x) => x.tema === t).map((x) => x.texto)]).filter(([, texts]) => texts.length);
+  const body = groups.length
+    ? groups.map(([topic, texts]) => mailSection(topic, h('ul', { class: 'mail-list' }, topicLines(texts).map((line) => h('li', {}, line)))))
+    : h('p', { class: 'muted mail-section' }, 'Sin hallazgos para esta captura.');
 
-  const findings = insightsSection(detail.hallazgos);
+  const foot = h('footer', { class: 'mail-foot' },
+    h('span', {}, 'Para el detalle de cualquier producto y su historial, usa Precios.'),
+    h('button', { class: 'btn btn-primary', type: 'button', onclick: () => { location.hash = 'precios'; } }, 'Consultar precios'));
 
-  // Tendencia: % del portafolio con descuento en cada informe (hasta el informe mostrado)
-  const trendRows = state.informes
-    .filter((i) => i.corrida.inicio <= informe.corrida.inicio)
-    .map((i) => ({ fecha: i.corrida.fecha, valor: indicator(i, '% del portafolio con descuento').hoy ?? null }))
-    .reverse();
-  const trendChart = h('div', {});
-  const trend = h('div', { class: 'card' },
-    h('div', { class: 'card-head' }, h('h3', {}, '% del portafolio Henkel con descuento'), h('span', { class: 'hint' }, 'por captura')),
-    h('div', { class: 'card-body' }, trendChart,
-      h('details', {}, h('summary', { class: 'muted', style: 'cursor:pointer;font-size:12px;margin-top:8px' }, 'Ver datos'),
-        h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Captura'), h('th', { class: 'num' }, '% con descuento'))),
-          h('tbody', {}, trendRows.map((r) => h('tr', {}, h('td', {}, fmtMedium(r.fecha)), h('td', { class: 'num' }, pct(r.valor)))))))));
-
-  view.replaceChildren(head, ...alerts, h('div', { class: 'overview' }, kpis, trend), findings, novedadesCard(detail.novedades), competenciaCard(detail.segmentos));
-  lineChart(trendChart, {
-    dates: trendRows.map((r) => r.fecha),
-    series: [{ name: '% con descuento', color: 'var(--series-1)', values: trendRows.map((r) => r.valor) }],
-    format: pct,
-    axisFormat: (v) => `${INT.format(v)} %`,
-    zeroBased: true,
-    height: 220,
-    label: `Porcentaje del portafolio Henkel con descuento en ${trendRows.length} capturas`,
-  });
-}
-
-function novedadesCard(novedades) {
-  const card = h('div', { class: 'card' });
-  const draw = () => {
-    const rows = novedades.filter((n) => n.grupo === state.novedadGrupo);
-    const toggle = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Grupo' },
-      ['Henkel', 'Competencia'].map((grupo) => h('button', {
-        type: 'button', 'aria-pressed': String(state.novedadGrupo === grupo),
-        onclick: () => { state.novedadGrupo = grupo; draw(); },
-      }, `${grupo} (${novedades.filter((n) => n.grupo === grupo).length})`)));
-    card.replaceChildren(
-      h('div', { class: 'card-head' }, h('h3', {}, 'Novedades frente a la captura anterior'), h('div', { class: 'right' }, toggle)),
-      h('div', { class: 'card-body' }, rows.length ? h('div', { class: 'table-wrap' }, h('table', {},
-        h('thead', {}, h('tr', {}, h('th', {}, 'Novedad'), h('th', {}, 'Producto'), h('th', { class: 'num' }, 'Antes'), h('th', { class: 'num' }, 'Ahora'), h('th', { class: 'num' }, 'Var.'), h('th', {}, 'Detalle'))),
-        h('tbody', {}, rows.map((n) => h('tr', {},
-          h('td', {}, h('span', { class: 'badge' }, n.tipo)),
-          h('td', {}, h('div', { class: 'prod-name' }, n.producto?.nombre || '–'), h('div', { class: 'prod-meta' }, [n.producto?.marca?.nombre, n.producto?.contenido].filter(Boolean).join(' · '))),
-          h('td', { class: 'num' }, money(n.antes)),
-          h('td', { class: 'num' }, money(n.ahora)),
-          h('td', { class: 'num' }, n.variacion_pct == null ? '' : signed(n.variacion_pct)),
-          h('td', { class: 'muted' }, n.detalle || '')))))) : h('p', { class: 'muted' }, 'Sin novedades en este grupo.')));
-  };
-  draw();
-  return card;
-}
-
-function competenciaCard(segmentos) {
-  const maxGap = Math.max(10, ...segmentos.map((x) => Math.abs(+x.brecha_precio_unidad_pct || 0)));
-  const gapCell = (value) => {
-    if (value == null) return h('td', { class: 'gap-cell muted' }, 'Sin dato comparable');
-    const v = +value;
-    const width = `${Math.max(2, (Math.abs(v) / maxGap) * 100)}%`;
-    const label = h('span', { class: 'gap-value' }, signed(v));
-    return h('td', { class: 'gap-cell' }, h('div', { class: 'gap-bar', role: 'img', 'aria-label': `Brecha ${signed(v)}` },
-      h('div', { class: 'gap-half left' }, v < 0 ? [label, h('span', { class: 'gap-fill neg', style: `width:${width}` })] : null),
-      h('div', { class: 'gap-axis' }),
-      h('div', { class: 'gap-half' }, v >= 0 ? [h('span', { class: 'gap-fill pos', style: `width:${width}` }), label] : null)));
-  };
-  return h('div', { class: 'card' },
-    h('div', { class: 'card-head' }, h('h3', {}, 'Henkel frente a la competencia por segmento'),
-      h('span', { class: 'hint' }, 'mediana del precio por unidad de medida')),
-    h('div', { class: 'card-body' },
-      h('div', { class: 'gap-legend' },
-        h('span', {}, h('i', { class: 'swatch', style: 'background:var(--series-up)' }), 'Henkel más caro'),
-        h('span', {}, h('i', { class: 'swatch', style: 'background:var(--series-1)' }), 'Henkel más barato')),
-      segmentos.length ? h('div', { class: 'table-wrap' }, h('table', {},
-        h('thead', {}, h('tr', {}, h('th', {}, 'Segmento'), h('th', { class: 'num' }, 'Productos H / C'), h('th', { class: 'num' }, 'Mediana Henkel'), h('th', { class: 'num' }, 'Mediana competencia'), h('th', {}, 'Brecha'), h('th', { class: 'num' }, 'Con descuento H / C'))),
-        h('tbody', {}, segmentos.map((x) => h('tr', {},
-          h('td', {}, x.segmento),
-          h('td', { class: 'num' }, `${x.productos_henkel} / ${x.productos_competencia}`),
-          h('td', { class: 'num' }, unitPrice(x.mediana_unidad_henkel, x.unidad_medida)),
-          h('td', { class: 'num' }, unitPrice(x.mediana_unidad_competencia, x.unidad_medida)),
-          gapCell(x.brecha_precio_unidad_pct),
-          h('td', { class: 'num' }, `${pct(x.pct_con_descuento_henkel)} / ${pct(x.pct_con_descuento_competencia)}`)))))) : h('p', { class: 'muted' }, 'Sin datos de competencia para esta captura.')));
+  view.replaceChildren(h('article', { class: 'mail' }, head, alerts, body, foot));
 }
 
 // ---------------------------------------------------------------- precios

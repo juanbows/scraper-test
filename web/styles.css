@@ -139,64 +139,34 @@ main { padding-top: 24px; padding-bottom: 48px; }
 .card-head .right { margin-left: auto; }
 .card-body { padding: 16px 20px 20px; }
 
-/* Resumen: indicadores 2x2 a la izquierda, tendencia a la derecha */
-.overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }
-@media (max-width: 1000px) { .overview { grid-template-columns: 1fr; } }
-
-/* ---------- indicadores ---------- */
-.kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-@media (max-width: 520px) { .kpis { grid-template-columns: 1fr; } }
-.kpi { padding: 16px 18px; display: flex; flex-direction: column; gap: 6px; }
-.kpi-label { font-size: 13px; color: var(--ink-2); }
-.kpi-value { font-size: 30px; font-weight: 650; line-height: 1.1; }
-.kpi-delta { font-size: 12px; color: var(--ink-2); }
-.kpi-delta strong { color: var(--ink); font-weight: 600; }
-
 /* ---------- alertas y hallazgos ---------- */
 .alert {
   display: flex; gap: 10px; align-items: flex-start; padding: 12px 16px; border-radius: var(--radius);
   background: var(--warning-soft); border: 1px solid var(--warning);
 }
 .alert svg { flex: none; width: 18px; height: 18px; color: #8a5a00; margin-top: 1px; }
-/* ---------- lo mas importante de la semana ---------- */
-.insights { display: flex; flex-direction: column; gap: 14px; }
-.section-title { margin: 8px 0 0; font-size: 17px; }
-.insight-lead {
-  display: flex; gap: 16px; align-items: flex-start; padding: 20px 22px; border-radius: var(--radius);
-  background: var(--accent-soft);
+/* ---------- informe en formato correo (una columna para leer por encima) ---------- */
+.mail {
+  width: 100%; max-width: 800px; margin: 0 auto; padding: 28px 32px 30px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
 }
-.insight-lead p { margin: 0; font-size: 16px; line-height: 1.55; color: var(--ink); }
-.insight-lead p + p { margin-top: 8px; }
-.insight-lead strong { color: var(--accent-ink); font-weight: 700; }
-.insight-grid { columns: 3 320px; column-gap: 16px; }
-.insight-card {
-  break-inside: avoid; margin-bottom: 16px; padding: 16px 18px 12px; background: var(--surface);
-  border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+.mail-head { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; padding-bottom: 18px; border-bottom: 1px solid var(--border); }
+.mail-head h2 { margin: 0; font-size: 20px; }
+.mail-head p { margin: 4px 0 0; color: var(--ink-2); }
+.mail-head .select { margin-left: auto; }
+.mail-alert { margin-top: 16px; }
+.mail-section { margin-top: 22px; }
+.mail-section h3 { margin: 0 0 8px; font-size: 15px; color: var(--ink); }
+.mail-list { margin: 0; padding-left: 20px; line-height: 1.6; font-size: 15px; }
+.mail-list li { margin-bottom: 5px; }
+.mail-list strong { font-weight: 650; }
+.mail-note { margin: 6px 0 0; font-size: 12px; color: var(--ink-2); }
+.mail-foot {
+  display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 28px; padding-top: 16px;
+  border-top: 1px solid var(--border); font-size: 12px; color: var(--ink-2);
 }
-.insight-head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
-.insight-head h4 { margin: 0; font-size: 15px; }
-.insight-icon {
-  width: 34px; height: 34px; border-radius: 9px; flex: none; display: inline-flex; align-items: center; justify-content: center;
-  background: var(--accent-soft); color: var(--accent-ink);
-}
-.insight-icon svg { width: 18px; height: 18px; }
-.insight-icon.is-lead { width: 40px; height: 40px; background: var(--surface); }
-.insight-icon.is-lead svg { width: 20px; height: 20px; }
-.insight-count {
-  margin-left: auto; min-width: 24px; padding: 1px 8px; border-radius: 999px; text-align: center;
-  font-size: 12px; font-weight: 600; color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--border);
-}
-.insight-list { list-style: none; margin: 0; padding: 0; }
-.insight-item { padding: 11px 0; border-top: 1px solid var(--border); line-height: 1.55; color: var(--ink-2); }
-.insight-item:first-child { border-top: 0; }
-.insight-item strong { color: var(--ink); font-weight: 650; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.chip {
-  font-size: 12px; padding: 4px 10px; border-radius: 999px; color: var(--ink);
-  background: var(--surface-2); border: 1px solid var(--border);
-}
-.chip b { font-weight: 600; color: var(--accent-ink); }
-
+.mail-foot span { flex: 1 1 320px; }
+@media (max-width: 640px) { .mail { padding: 20px 16px; } }
 
 /* ---------- tablas ---------- */
 .table-wrap { overflow-x: auto; }
@@ -232,20 +202,6 @@ tr.clickable:hover td { background: var(--surface-2); }
 .segmented button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 .check { display: inline-flex; gap: 8px; align-items: center; height: 40px; cursor: pointer; }
 .check input { width: 18px; height: 18px; accent-color: var(--accent); }
-
-/* ---------- brecha por segmento (barra divergente en la tabla) ---------- */
-.gap-legend { display: flex; gap: 16px; font-size: 12px; color: var(--ink-2); flex-wrap: wrap; }
-.gap-legend span { display: inline-flex; align-items: center; gap: 6px; }
-.swatch { width: 12px; height: 10px; border-radius: 2px; display: inline-block; }
-.gap-cell { min-width: 220px; }
-.gap-bar { display: grid; grid-template-columns: 1fr 1px 1fr; align-items: center; height: 18px; }
-.gap-axis { background: var(--axis); height: 18px; }
-.gap-half { display: flex; align-items: center; height: 10px; }
-.gap-half.left { justify-content: flex-end; }
-.gap-fill { height: 10px; }
-.gap-fill.pos { background: var(--series-up); border-radius: 0 4px 4px 0; }
-.gap-fill.neg { background: var(--series-1); border-radius: 4px 0 0 4px; }
-.gap-value { font-size: 12px; color: var(--ink); padding: 0 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* ---------- graficos ---------- */
 .chart { position: relative; }
