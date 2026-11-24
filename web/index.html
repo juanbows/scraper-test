@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Monitor de precios Homecenter · Henkel</title>
+  <title>Monitor de precios Henkel · Homecenter y Easy</title>
   <meta name="robots" content="noindex, nofollow">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231c5cab'/%3E%3Cpath d='M6 21l6-5 5 4 9-9' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=20261124b">
-  <script type="module" src="app.js?v=20261124b"></script>
+  <link rel="stylesheet" href="styles.css?v=20261124c">
+  <script type="module" src="app.js?v=20261124c"></script>
 </head>
 <body>
   <!-- Pantalla de carga: va en el HTML para que aparezca al instante, antes de que cargue el JavaScript. -->
@@ -88,9 +88,9 @@
           <rect class="sp-bar sp-bar-2 sp-pos" x="330" y="171" width="24" height="8" rx="3"></rect>
         </g>
       </svg>
-      <div class="splash-title">Monitor de precios Homecenter</div>
+      <div class="splash-title">Monitor de precios Henkel</div>
       <div class="splash-msgs" aria-hidden="true">
-        <span>Recorriendo Homecenter…</span>
+        <span>Recorriendo Homecenter y Easy…</span>
         <span>Armando el historial de precios…</span>
         <span>Comparando con la competencia…</span>
       </div>
@@ -103,8 +103,8 @@
     <header class="topbar">
       <div class="topbar-inner">
         <div class="app-title">
-          <strong>Monitor de precios Homecenter</strong>
-          <span>Henkel y competencia por segmento</span>
+          <strong>Monitor de precios Henkel</strong>
+          <span>Homecenter (Sodimac) y Easy · Henkel y competencia</span>
         </div>
         <div class="logos" data-logos></div>
       </div>
@@ -112,13 +112,15 @@
     <nav class="tabs" aria-label="Secciones">
       <div class="tabs-inner" role="tablist">
         <button class="tab" role="tab" type="button" data-tab="informe" id="tab-informe" aria-controls="view-informe">Informe</button>
-        <button class="tab" role="tab" type="button" data-tab="precios" id="tab-precios" aria-controls="view-precios">Precios</button>
+        <button class="tab" role="tab" type="button" data-tab="precios" id="tab-precios" aria-controls="view-precios">Precios Sodimac</button>
+        <button class="tab" role="tab" type="button" data-tab="precios-easy" id="tab-precios-easy" aria-controls="view-precios-easy">Precios Easy</button>
         <button class="tab" role="tab" type="button" data-tab="descargas" id="tab-descargas" aria-controls="view-descargas">Descargas</button>
       </div>
     </nav>
     <main>
       <section class="view" id="view-informe" role="tabpanel" aria-labelledby="tab-informe"></section>
       <section class="view" id="view-precios" role="tabpanel" aria-labelledby="tab-precios" hidden></section>
+      <section class="view" id="view-precios-easy" role="tabpanel" aria-labelledby="tab-precios-easy" hidden></section>
       <section class="view" id="view-descargas" role="tabpanel" aria-labelledby="tab-descargas" hidden></section>
     </main>
   </div>

@@ -1,21 +1,27 @@
-// Monitor de precios Homecenter: lee la base de Supabase (esquema `precios`) sin inicio de sesion (acceso de solo lectura).
+// Monitor de precios: lee las bases de Supabase (esquema `precios` = Homecenter/Sodimac, `easy` = Easy) sin inicio de sesion.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { CONFIG } from './config.js';
 
 const supabase = createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 });
-const db = supabase.schema(CONFIG.schema);
+const db = supabase.schema(CONFIG.schema);  // Homecenter (Sodimac): informe, descargas y sus precios
+
+// Cada tienda tiene su base aparte (su esquema) y su pestana de precios.
+const SOURCES = {
+  sodimac: { schema: 'precios', tienda: 'Homecenter (Sodimac)', titulo: 'Precios Sodimac', view: 'view-precios', verEn: 'Ver en Homecenter', archivo: 'sodimac' },
+  easy: { schema: 'easy', tienda: 'Easy', titulo: 'Precios Easy', view: 'view-precios-easy', verEn: 'Ver en Easy', archivo: 'easy' },
+};
+const PRICE_COLUMNS = 'producto_id, id_externo, nombre, contenido, url, marca, proveedor, grupo, segmento, categoria, precio_normal, precio_venta, precio_cmr, descuento_efectivo_pct, en_oferta, hay_promo_cantidad, promociones, eventos, oferta_vigente_hasta, precio_unidad, unidad_medida, stock_estado, variacion_precio_normal_pct, variacion_precio_venta_pct, es_nuevo, fecha, ean';
+const newPriceState = () => ({ rows: [], latest: null, loaded: false, filters: { q: '', grupo: 'Henkel', marca: '', segmento: '', soloPromo: false }, sort: { key: 'segmento', dir: 1 } });
 
 const state = {
   corridas: [],          // v_corrida, mas reciente primero
   informes: [],          // informe, con indicadores
-  precios: [],           // v_precio_actual
-  latest: null,
+  latest: null,          // ultima corrida de Homecenter
+  prices: { sodimac: newPriceState(), easy: newPriceState() },
   selectedInforme: 'auto',
   informeCache: new Map(),
-  filters: { q: '', grupo: 'Henkel', marca: '', segmento: '', soloPromo: false },
-  sort: { key: 'segmento', dir: 1 },
   timer: null,
 };
 
@@ -87,7 +93,9 @@ const fmtTime = (date) => new Intl.DateTimeFormat('es-CO', { hour: 'numeric', mi
 const fmtTsShort = (ts) => (ts ? new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short', timeZone: TZ }).format(new Date(ts)).replace('.', '') : '–');
 const tsLocal = (ts) => (ts ? new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(ts)) : null);
 const TS_KEYS = new Set(['oferta_vigente_hasta', 'vigente_desde', 'vigente_hasta']);
-const safeUrl = (url) => (typeof url === 'string' && url.startsWith('https://www.homecenter.com.co/') ? url : null);
+// Solo se enlazan las tiendas monitoreadas.
+const SAFE_HOSTS = ['https://www.homecenter.com.co/', 'https://www.easy.com.co/'];
+const safeUrl = (url) => (typeof url === 'string' && SAFE_HOSTS.some((host) => url.startsWith(host)) ? url : null);
 
 function toast(message) {
   const root = document.getElementById('toast-root');
@@ -260,10 +268,10 @@ function lineChart(container, { dates, series, format, axisFormat = format, zero
 // ---------------------------------------------------------------- datos
 
 async function loadAll() {
-  const [corridas, informes, precios] = await Promise.all([
+  const [corridas, informes] = await Promise.all([
     query(db.from('v_corrida').select('id, run_id, fecha, inicio, fin, estado, productos_henkel, productos_competencia, corrida_anterior_id, fecha_anterior, es_ultima').order('inicio', { ascending: false })),
     query(db.from('informe').select('id, corrida_id, corrida_anterior_id, asunto, subtitulo, indicadores, generado_en')),
-    fetchAll(() => db.from('v_precio_actual').select('producto_id, id_externo, nombre, contenido, url, marca, proveedor, grupo, segmento, categoria, precio_normal, precio_venta, precio_cmr, descuento_efectivo_pct, en_oferta, hay_promo_cantidad, promociones, eventos, oferta_vigente_hasta, precio_unidad, unidad_medida, stock_estado, variacion_precio_normal_pct, variacion_precio_venta_pct, es_nuevo, fecha').order('producto_id')),
+    loadPrices('sodimac'),
   ]);
   const byCorrida = new Map(corridas.map((c) => [c.id, c]));
   state.corridas = corridas;
@@ -272,7 +280,17 @@ async function loadAll() {
     .filter((i) => byCorrida.has(i.corrida_id))
     .map((i) => ({ ...i, corrida: byCorrida.get(i.corrida_id), anterior: byCorrida.get(i.corrida_anterior_id) || null }))
     .sort((a, b) => (a.corrida.inicio < b.corrida.inicio ? 1 : -1));
-  state.precios = precios;
+}
+
+// Precios actuales de una tienda (y su ultima captura).
+async function loadPrices(key) {
+  const source = SOURCES[key];
+  const base = supabase.schema(source.schema);
+  const [rows, latest] = await Promise.all([
+    fetchAll(() => base.from('v_precio_actual').select(PRICE_COLUMNS).order('producto_id')),
+    query(base.from('v_corrida').select('id, fecha, inicio').eq('es_ultima', true).limit(1)),
+  ]);
+  Object.assign(state.prices[key], { rows, latest: latest[0] || null, loaded: true });
 }
 
 async function informeDetail(informe) {
@@ -296,6 +314,15 @@ async function checkForUpdates() {
       await loadAll();
       renderAll();
       if (state.latest) toast(`Nueva captura disponible: ${fmtLong(state.latest.fecha)}`);
+    }
+    const easy = state.prices.easy;
+    if (easy.loaded) {
+      const last = await query(supabase.schema(SOURCES.easy.schema).from('v_corrida').select('id, fecha').eq('es_ultima', true).limit(1));
+      if ((last[0]?.id ?? null) !== (easy.latest?.id ?? null)) {
+        await loadPrices('easy');
+        if (currentTab() === 'precios-easy') renderPrecios('easy');
+        toast(`Nueva captura de Easy: ${fmtLong(last[0].fecha)}`);
+      }
     }
   } catch (error) {
     console.error(error);
@@ -379,7 +406,7 @@ async function renderInforme() {
     : h('p', { class: 'muted mail-section' }, 'Sin hallazgos para esta captura.');
 
   const foot = h('footer', { class: 'mail-foot' },
-    h('span', {}, 'Para el detalle de cualquier producto y su historial, usa Precios.'),
+    h('span', {}, 'Para el detalle de cualquier producto y su historial, usa Precios Sodimac o Precios Easy.'),
     h('button', { class: 'btn btn-primary', type: 'button', onclick: () => { location.hash = 'precios'; } }, 'Consultar precios'));
 
   view.replaceChildren(h('article', { class: 'mail' }, head, alerts, body, foot));
@@ -397,71 +424,84 @@ const SORTERS = {
   precio_unidad: (r) => r.precio_unidad,
 };
 
-function filteredPrices() {
-  const f = state.filters;
+function filteredPrices(key) {
+  const ps = state.prices[key];
+  const f = ps.filters;
   const q = f.q.trim().toLowerCase();
-  const rows = state.precios.filter((r) =>
+  const rows = ps.rows.filter((r) =>
     (f.grupo === 'Todos' || r.grupo === f.grupo)
     && (!f.marca || r.marca === f.marca)
     && (!f.segmento || r.segmento === f.segmento)
     && (!f.soloPromo || r.en_oferta || r.hay_promo_cantidad)
-    && (!q || `${r.nombre} ${r.marca} ${r.contenido}`.toLowerCase().includes(q)));
-  const key = SORTERS[state.sort.key];
+    && (!q || `${r.nombre} ${r.marca} ${r.contenido} ${r.ean || ''}`.toLowerCase().includes(q)));
+  const sorter = SORTERS[ps.sort.key];
   return rows.sort((a, b) => {
-    const va = key(a); const vb = key(b);
+    const va = sorter(a); const vb = sorter(b);
     if (va == null && vb == null) return 0;
     if (va == null) return 1;
     if (vb == null) return -1;
-    return (va < vb ? -1 : va > vb ? 1 : 0) * state.sort.dir;
+    return (va < vb ? -1 : va > vb ? 1 : 0) * ps.sort.dir;
   });
 }
 
-function renderPrecios() {
-  const view = document.getElementById('view-precios');
-  const f = state.filters;
-  const inGroup = state.precios.filter((r) => f.grupo === 'Todos' || r.grupo === f.grupo);
+async function renderPrecios(key = 'sodimac') {
+  const source = SOURCES[key];
+  const ps = state.prices[key];
+  const view = document.getElementById(source.view);
+  if (!ps.loaded) {
+    view.replaceChildren(h('div', { class: 'card loading-block' }, `Cargando precios de ${source.tienda}…`));
+    try {
+      await loadPrices(key);
+    } catch (error) {
+      view.replaceChildren(errorCard(error, () => renderPrecios(key)));
+      return;
+    }
+  }
+  const f = ps.filters;
+  const inGroup = ps.rows.filter((r) => f.grupo === 'Todos' || r.grupo === f.grupo);
   const marcas = [...new Set(inGroup.map((r) => r.marca).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
-  const segmentos = [...new Set(state.precios.map((r) => r.segmento).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const segmentos = [...new Set(ps.rows.map((r) => r.segmento).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const promoId = `solo-promo-${key}`;
   if (f.marca && !marcas.includes(f.marca)) f.marca = '';
 
   const search = h('input', { class: 'search', type: 'search', placeholder: 'Buscar producto o marca', 'aria-label': 'Buscar producto o marca', value: f.q });
   search.addEventListener('input', () => { f.q = search.value; drawTable(); });
   const grupo = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Grupo' },
-    ['Henkel', 'Competencia', 'Todos'].map((g) => h('button', { type: 'button', 'aria-pressed': String(f.grupo === g), onclick: () => { f.grupo = g; renderPrecios(); } }, g)));
+    ['Henkel', 'Competencia', 'Todos'].map((g) => h('button', { type: 'button', 'aria-pressed': String(f.grupo === g), onclick: () => { f.grupo = g; renderPrecios(key); } }, g)));
   const marca = h('select', { class: 'select', 'aria-label': 'Marca' }, h('option', { value: '' }, 'Todas las marcas'), marcas.map((m) => h('option', { value: m }, m)));
   marca.value = f.marca;
   marca.addEventListener('change', () => { f.marca = marca.value; drawTable(); });
   const segmento = h('select', { class: 'select', 'aria-label': 'Segmento' }, h('option', { value: '' }, 'Todos los segmentos'), segmentos.map((x) => h('option', { value: x }, x)));
   segmento.value = f.segmento;
   segmento.addEventListener('change', () => { f.segmento = segmento.value; drawTable(); });
-  const promo = h('input', { type: 'checkbox', id: 'solo-promo' });
+  const promo = h('input', { type: 'checkbox', id: promoId });
   promo.checked = f.soloPromo;
   promo.addEventListener('change', () => { f.soloPromo = promo.checked; drawTable(); });
 
   const exportBtn = h('button', { class: 'btn', type: 'button' }, icon('download'), 'Descargar esta vista');
-  exportBtn.addEventListener('click', () => withBusy(exportBtn, () => exportView()));
+  exportBtn.addEventListener('click', () => withBusy(exportBtn, () => exportView(key)));
 
   const tableCard = h('div', { class: 'card' });
   view.replaceChildren(
     h('div', { class: 'page-head' },
-      h('div', {}, h('h2', {}, 'Precios'), h('p', {}, state.latest ? `Captura del ${fmtLong(state.latest.fecha)}. Toca un producto para ver su historial.` : '')),
+      h('div', {}, h('h2', {}, source.titulo), h('p', {}, ps.latest ? `${source.tienda} · captura del ${fmtLong(ps.latest.fecha)}. Toca un producto para ver su historial.` : `Todavía no hay capturas de ${source.tienda}.`)),
       h('div', { class: 'actions' }, exportBtn)),
-    h('div', { class: 'filters' }, search, grupo, marca, segmento, h('label', { class: 'check', for: 'solo-promo' }, promo, 'Solo con promoción')),
+    h('div', { class: 'filters' }, search, grupo, marca, segmento, h('label', { class: 'check', for: promoId }, promo, 'Solo con promoción')),
     tableCard);
 
-  function header(label, key, numeric = false) {
-    const sorted = state.sort.key === key ? (state.sort.dir === 1 ? 'ascending' : 'descending') : null;
+  function header(label, sortKey, numeric = false) {
+    const sorted = ps.sort.key === sortKey ? (ps.sort.dir === 1 ? 'ascending' : 'descending') : null;
     return h('th', { class: numeric ? 'num' : null, 'aria-sort': sorted || 'none' },
       h('button', { class: 'sort', type: 'button', onclick: () => {
-        state.sort = { key, dir: state.sort.key === key ? -state.sort.dir : (numeric ? -1 : 1) };
+        ps.sort = { key: sortKey, dir: ps.sort.key === sortKey ? -ps.sort.dir : (numeric ? -1 : 1) };
         drawTable();
       } }, label));
   }
 
   function drawTable() {
-    const rows = filteredPrices();
+    const rows = filteredPrices(key);
     const body = rows.map((r) => {
-      const open = () => openHistory(r);
+      const open = () => openHistory(r, key);
       const promoBits = [];
       if (r.en_oferta) promoBits.push(h('span', { class: 'badge badge-henkel' }, `−${NUM1.format(r.descuento_efectivo_pct)} %`));
       if (r.hay_promo_cantidad) promoBits.push(h('span', { class: 'badge' }, 'Por cantidad'));
@@ -486,7 +526,7 @@ function renderPrecios() {
           header('Precio por unidad', 'precio_unidad', true), h('th', {}, 'Stock'))),
         h('tbody', {}, body))),
       rows.length ? null : h('div', { class: 'table-empty' }, 'Ningún producto coincide con los filtros.'),
-      h('div', { class: 'table-foot' }, `Mostrando ${INT.format(rows.length)} de ${INT.format(state.precios.length)} productos`),
+      h('div', { class: 'table-foot' }, `Mostrando ${INT.format(rows.length)} de ${INT.format(ps.rows.length)} productos`),
     ].filter(Boolean));
   }
   drawTable();
@@ -494,7 +534,8 @@ function renderPrecios() {
 
 // ---------------------------------------------------------------- historial de un producto
 
-async function openHistory(row) {
+async function openHistory(row, key = 'sodimac') {
+  const source = SOURCES[key];
   const root = document.getElementById('drawer-root');
   const opener = document.activeElement;
   const close = () => { root.replaceChildren(); document.removeEventListener('keydown', onKey); opener?.focus?.(); };
@@ -510,21 +551,21 @@ async function openHistory(row) {
       h('div', { class: 'drawer-head' },
         h('div', {},
           h('h3', { id: 'drawer-title' }, row.nombre),
-          h('div', { class: 'prod-meta' }, [row.marca, row.contenido, row.segmento].filter(Boolean).join(' · ')),
+          h('div', { class: 'prod-meta' }, [row.marca, row.contenido, row.segmento, row.ean ? `EAN ${row.ean}` : null].filter(Boolean).join(' · ')),
           h('div', { style: 'display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap' },
             h('span', { class: row.grupo === 'Henkel' ? 'badge badge-henkel' : 'badge' }, row.grupo),
-            url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', style: 'display:inline-flex;gap:4px;align-items:center;font-size:13px' }, 'Ver en Homecenter', h('span', { style: 'width:14px;height:14px;display:inline-flex' }, icon('external'))) : null)),
+            url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', style: 'display:inline-flex;gap:4px;align-items:center;font-size:13px' }, source.verEn, h('span', { style: 'width:14px;height:14px;display:inline-flex' }, icon('external'))) : null)),
         closeBtn),
       body));
   closeBtn.focus();
 
   let history;
   try {
-    history = await query(db.from('v_observacion')
+    history = await query(supabase.schema(source.schema).from('v_observacion')
       .select('fecha, precio_normal, precio_venta, precio_cmr, descuento_efectivo_pct, en_oferta, promociones, stock_estado')
       .eq('producto_id', row.producto_id).order('fecha'));
   } catch (error) {
-    body.replaceChildren(errorCard(error, () => openHistory(row)));
+    body.replaceChildren(errorCard(error, () => openHistory(row, key)));
     return;
   }
   const chart = h('div', {});
@@ -566,7 +607,7 @@ async function xlsx() {
 
 const OBS_COLUMNS = [
   ['fecha', 'Fecha'], ['grupo', 'Grupo'], ['marca', 'Marca'], ['proveedor', 'Proveedor'], ['segmento', 'Segmento'], ['categoria', 'Categoría'],
-  ['nombre', 'Producto'], ['contenido', 'Contenido'], ['id_externo', 'ID Homecenter'], ['precio_normal', 'Precio normal'],
+  ['nombre', 'Producto'], ['contenido', 'Contenido'], ['id_externo', 'ID en la tienda'], ['ean', 'EAN'], ['precio_normal', 'Precio normal'],
   ['precio_venta', 'Precio venta'], ['precio_cmr', 'Precio CMR'], ['descuento_efectivo_pct', 'Descuento %'], ['promociones', 'Promociones'],
   ['eventos', 'Eventos'], ['oferta_vigente_hasta', 'Oferta vigente hasta'], ['precio_unidad', 'Precio por unidad'], ['unidad_medida', 'Unidad'],
   ['precio_normal_anterior', 'Precio normal anterior'], ['precio_venta_anterior', 'Precio venta anterior'],
@@ -630,11 +671,11 @@ async function downloadAll() {
   lib.writeFile(wb, `homecenter_henkel_historial_${state.latest?.fecha || 'completo'}.xlsx`);
 }
 
-async function exportView() {
+async function exportView(key) {
   const lib = await xlsx();
   const wb = lib.utils.book_new();
-  lib.utils.book_append_sheet(wb, sheet(lib, filteredPrices(), OBS_COLUMNS.filter(([k]) => !k.endsWith('_anterior') && k !== 'calificacion' && k !== 'num_resenas' && k !== 'proveedor')), 'precios');
-  lib.writeFile(wb, `homecenter_precios_${state.latest?.fecha || ''}_vista.xlsx`);
+  lib.utils.book_append_sheet(wb, sheet(lib, filteredPrices(key), OBS_COLUMNS.filter(([k]) => !k.endsWith('_anterior') && k !== 'calificacion' && k !== 'num_resenas' && k !== 'proveedor')), 'precios');
+  lib.writeFile(wb, `precios_${SOURCES[key].archivo}_${state.prices[key].latest?.fecha || ''}_vista.xlsx`);
 }
 
 async function withBusy(button, task) {
@@ -680,7 +721,7 @@ function renderDescargas() {
 
 // ---------------------------------------------------------------- navegacion y arranque
 
-const VIEWS = { informe: renderInforme, precios: renderPrecios, descargas: renderDescargas };
+const VIEWS = { informe: renderInforme, precios: () => renderPrecios('sodimac'), 'precios-easy': () => renderPrecios('easy'), descargas: renderDescargas };
 
 function currentTab() {
   const tab = location.hash.replace('#', '');

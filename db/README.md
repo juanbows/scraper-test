@@ -125,3 +125,17 @@ Instalado en el proyecto `wpjxfiaimpdsyarsxzzu` (PostgreSQL 17, us-east-1), esqu
 
 1. **Archivos**: subir los Excel de precios e informe a Supabase Storage y guardar la URL en `corrida.excel_precios_url` e `informe.excel_url`.
 2. **Proyecto de la empresa**: el proyecto de Supabase está en una cuenta personal. Antes del traspaso hay que moverlo a una organización de la empresa (*Organization Settings → Transfer project*).
+
+## Una base por tienda
+
+Cada tienda tiene su propio esquema en Supabase, con la misma estructura y los mismos permisos:
+
+| Esquema | Tienda | Historial local |
+|---|---|---|
+| `precios` | Homecenter (Sodimac) | `data/historial_homecenter.sqlite` |
+| `easy` | Easy | `data/historial_easy.sqlite` |
+
+`db/generar_sql.py <esquema>` produce el SQL de `schema.sql` y `supabase.sql` para otro esquema, listo para pegar en el SQL Editor. Hay que agregar ese esquema en *Data API → Exposed schemas*.
+
+`producto.ean` guarda el código de barras cuando la tienda lo publica (Easy sí, Homecenter no). A un esquema creado antes de existir esa columna se le agrega con `db/generar_sql.py <esquema> --migrar-ean`.
+

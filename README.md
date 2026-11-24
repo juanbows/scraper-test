@@ -13,7 +13,8 @@ scripts/
   scrape_homecenter_henkel.py    Captura de precios y promociones -> base SQLite
   historial.py                   Base de datos y exportación del Excel de precios
   informe_semanal.py             Excel comparativo (y vista previa HTML para correo)
-  cargar_supabase.py             Sube las corridas a la base de la web (Supabase)
+  scrape_easy.py                 Captura de precios en Easy (API de catálogo VTEX) -> data/historial_easy.sqlite
+  cargar_supabase.py             Sube las corridas a la base de la web (Supabase); --tienda easy para Easy
 db/
   schema.sql, supabase.sql       Modelo de datos de la web y permisos en Supabase (ver db/README.md)
 web/                             Interfaz web: informe, precios con historial y descargas (ver web/README.md)
@@ -185,3 +186,19 @@ SELECT fecha, precio_normal, precio_venta, promo_descripcion FROM capturas WHERE
 - La competencia sigue la clasificación "Tipo" de Homecenter, que tiene categorías amplias ("Otros adhesivos") y, en plomería, nombres distintos para productos similares ("Soldadura PVC", "Pegante PVC"). Se puede filtrar por `segmento` en el Excel.
 - La brecha de precio por segmento compara medianas del precio por unidad; los empaques pequeños cuestan más por gramo, así que para comparaciones finas conviene filtrar presentaciones similares.
 - Si Homecenter cambia la estructura de sus páginas, la captura puede fallar o venir incompleta; el log y la tabla `corridas` lo muestran.
+
+## Easy
+
+Desde el 24-nov-2026 también se captura **Easy** (easy.com.co), con su propia base:
+
+- **Captura**: `scripts/scrape_easy.py`. Lee la API pública de catálogo de VTEX, que devuelve precio, precio de lista, existencias, EAN, categoría y contenido, sin abrir fichas. Tarda menos de un minuto.
+- **Productos Henkel**: búsqueda por marca (Loctite, Pattex, Sista, Ceresit, Tangit).
+- **Competencia**: todos los productos de las categorías donde hay algún producto Henkel. Las categorías se recorren por su ruta, sin los filtros `fq` que prohíbe el robots.txt de Easy. "Pistolas para pintar" y "Esquineros" no se usan como competencia.
+- **Descuentos**: solo cuentan las diferencias de al menos 1 % entre precio de lista y precio de venta.
+- **Precio por unidad**: Easy no lo publica; se calcula del contenido (ml, g, l, kg, galón) o del nombre.
+- **Historial local**: `data/historial_easy.sqlite`, con un Excel por captura en `data/precios_easy/`.
+- **Base de la web**: el esquema `easy` en Supabase, separado de `precios` (Homecenter). Se sube con `scripts/cargar_supabase.py --tienda easy`.
+- **Corrida semanal**: `ejecutar_semanal.py` corre Easy primero y después Homecenter. Si Easy falla, Homecenter sigue. `--sin-easy` lo omite.
+
+Éxito (exito.com) no se captura: bloquea el acceso automatizado con Cloudflare y su robots.txt prohíbe la API.
+

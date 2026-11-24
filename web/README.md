@@ -7,7 +7,7 @@ Interfaz web para consultar la base de Supabase (esquema `precios`). Es un sitio
 | Sección | Qué muestra |
 |---|---|
 | **Informe** (inicio) | Resumen para leer por encima, en una sola columna como el cuerpo del correo: indicadores Henkel frente a la captura anterior y hace 4 semanas, lo más importante por tema, ofertas y promociones Henkel vigentes, novedades, competencia por segmento, ofertas de la competencia y tendencia por captura. Con "Más reciente" seleccionado se actualiza solo: revisa cada 5 minutos, y al volver a la pestaña, si hay una captura nueva. |
-| **Precios** | Todos los productos de la última captura, con filtros por grupo, marca, segmento, texto y "solo con promoción", y columnas ordenables. Al tocar un producto se abre su historial: gráfico de precio de venta y precio normal por captura, más la tabla. "Descargar esta vista" baja a Excel lo que está filtrado. |
+| **Precios Sodimac** / **Precios Easy** | Todos los productos de la última captura de cada tienda (Homecenter en el esquema `precios`, Easy en `easy`), con filtros por grupo, marca, segmento, texto (también EAN en Easy) y "solo con promoción", y columnas ordenables. Al tocar un producto se abre su historial (gráfico y tabla). "Descargar esta vista" baja a Excel lo filtrado. Easy se carga la primera vez que se abre su pestaña y también se actualiza solo. |
 | **Descargas** | Un Excel por captura: hojas `precios`, `promociones`, `indicadores`, `hallazgos`, `novedades` y `competencia`. También "Historial completo", con todas las capturas en una hoja. |
 
 ## Archivos

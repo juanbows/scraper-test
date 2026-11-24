@@ -4,6 +4,7 @@ Uso (desde la carpeta del proyecto):
     python scripts/cargar_supabase.py                                   # sube las corridas que aún no están en la base
     python scripts/cargar_supabase.py --run-id 20261117_090001 --reemplazar
     python scripts/cargar_supabase.py --sin-informe                     # sin indicadores, hallazgos ni novedades
+    python scripts/cargar_supabase.py --tienda easy                     # sube Easy a su esquema `easy`
 
 Conexión: variable de entorno DATABASE_URL, o archivo .env en la raíz del proyecto con la línea
 DATABASE_URL=postgresql://cargador_precios.<ref>:<clave>@<host-del-pooler>:5432/postgres
@@ -33,7 +34,21 @@ from scrape_homecenter_henkel import COLOMBIA_TZ, DEFAULT_BRANDS, money_text, se
 
 
 ROOT = historial.ROOT
-RETAILER = ("homecenter", "Homecenter", "https://www.homecenter.com.co")
+# Cada tienda tiene su base aparte en Supabase (su propio esquema) y su historial SQLite local.
+TIENDAS = {
+    "homecenter": {
+        "schema": "precios",
+        "db": historial.DB_PATH,
+        "retailer": ("homecenter", "Homecenter", "https://www.homecenter.com.co"),
+        "informe": True,
+    },
+    "easy": {
+        "schema": "easy",
+        "db": ROOT / "data" / "historial_easy.sqlite",
+        "retailer": ("easy", "Easy", "https://www.easy.com.co"),
+        "informe": False,  # Easy todavia no tiene informe semanal
+    },
+}
 QUANTITY_SUBTYPES = {"lleva_x_paga_y", "unidad_n_con_descuento", "descuento_por_cantidad"}
 VALID_RUN_STATES = ("completa", "con_errores")
 
@@ -140,7 +155,7 @@ def upsert_catalog(conn: psycopg.Connection, retailer_id: int, rows: pd.DataFram
         """DO UPDATE SET sku = EXCLUDED.sku, nombre = EXCLUDED.nombre, marca_id = EXCLUDED.marca_id,
                          proveedor_id = EXCLUDED.proveedor_id, segmento_id = EXCLUDED.segmento_id,
                          categoria_id = EXCLUDED.categoria_id, contenido = EXCLUDED.contenido, url = EXCLUDED.url,
-                         atributos = EXCLUDED.atributos, actualizado_en = now()"""
+                         atributos = EXCLUDED.atributos, ean = COALESCE(EXCLUDED.ean, producto.ean), actualizado_en = now()"""
         if update_products
         else "DO NOTHING"
     )
@@ -159,6 +174,7 @@ def upsert_catalog(conn: psycopg.Connection, retailer_id: int, rows: pd.DataFram
                 clean(row.contenido),
                 clean(row.url),
                 Jsonb(parse_attributes(row.atributos)),
+                clean(getattr(row, "ean", None)),
             )
         )
     # Productos sin ficha ni listado: solo se registran si no existen.
@@ -169,8 +185,8 @@ def upsert_catalog(conn: psycopg.Connection, retailer_id: int, rows: pd.DataFram
     with conn.cursor() as cur:
         cur.executemany(
             f"""INSERT INTO producto (retailer_id, id_externo, sku, nombre, marca_id, proveedor_id, segmento_id, categoria_id,
-                                      contenido, url, atributos)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                      contenido, url, atributos, ean)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (retailer_id, id_externo) {on_conflict}""",
             products,
         )
@@ -308,12 +324,12 @@ def insert_report(conn: psycopg.Connection, sqlite_path: Path, run: dict[str, An
 # ---------- corrida ----------
 
 def load_run(conn: psycopg.Connection, sqlite_conn: sqlite3.Connection, sqlite_path: Path, run: dict[str, Any],
-             replace: bool, with_report: bool) -> str:
+             replace: bool, with_report: bool, retailer: tuple[str, str, str]) -> str:
     with conn.transaction():
         retailer_id = conn.execute(
             """INSERT INTO retailer (codigo, nombre, sitio_url) VALUES (%s, %s, %s)
                ON CONFLICT (codigo) DO UPDATE SET nombre = EXCLUDED.nombre RETURNING id""",
-            RETAILER,
+            retailer,
         ).fetchone()[0]
         existing = conn.execute("SELECT id FROM corrida WHERE run_id = %s", (run["run_id"],)).fetchone()
         if existing and not replace:
@@ -364,17 +380,22 @@ def load_run(conn: psycopg.Connection, sqlite_conn: sqlite3.Connection, sqlite_p
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Sube las corridas del historial SQLite a la base de la web (Supabase).")
-    parser.add_argument("--db", default=str(historial.DB_PATH), help="Base SQLite del historial.")
+    parser.add_argument("--tienda", choices=sorted(TIENDAS), default="homecenter", help="Tienda a subir (cada una tiene su esquema).")
+    parser.add_argument("--db", default=None, help="Base SQLite del historial. Por defecto, la de la tienda.")
     parser.add_argument("--run-id", default=None, help="Solo esta corrida. Por defecto, todas las que falten en la base.")
     parser.add_argument("--reemplazar", action="store_true", help="Si la corrida ya está en la base, la borra y la vuelve a cargar.")
     parser.add_argument("--sin-informe", action="store_true", help="No carga indicadores, hallazgos ni novedades del informe.")
     args = parser.parse_args()
 
-    sqlite_path = Path(args.db)
+    tienda = TIENDAS[args.tienda]
+    sqlite_path = Path(args.db) if args.db else tienda["db"]
+    if not sqlite_path.exists():
+        raise SystemExit(f"No existe {sqlite_path}: todavía no hay capturas de {args.tienda}.")
+    with_report = tienda["informe"] and not args.sin_informe
     with closing(sqlite3.connect(sqlite_path)) as sqlite_conn, psycopg.connect(
         database_url(), autocommit=True, prepare_threshold=None, connect_timeout=20, application_name="cargar_supabase"
     ) as conn:
-        conn.execute("SET search_path TO precios")
+        conn.execute(f"SET search_path TO {tienda['schema']}")
         sqlite_conn.row_factory = sqlite3.Row
         query = "SELECT * FROM corridas" + (" WHERE run_id = ?" if args.run_id else "") + " ORDER BY inicio"
         runs = [dict(row) for row in sqlite_conn.execute(query, (args.run_id,) if args.run_id else ())]
@@ -388,7 +409,7 @@ def main() -> None:
         sqlite_conn.row_factory = None
         for run in pending:
             print(f"Corrida {run['run_id']} ({run['estado']}): ", end="", flush=True)
-            print(load_run(conn, sqlite_conn, sqlite_path, run, args.reemplazar, not args.sin_informe), flush=True)
+            print(load_run(conn, sqlite_conn, sqlite_path, run, args.reemplazar, with_report, tienda["retailer"]), flush=True)
 
 
 if __name__ == "__main__":

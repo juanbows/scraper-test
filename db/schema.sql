@@ -74,6 +74,7 @@ CREATE TABLE producto (
     retailer_id     smallint NOT NULL REFERENCES retailer,
     id_externo      text NOT NULL,                    -- productId de la tienda ('409154')
     sku             text,
+    ean             text,                             -- codigo de barras, si la tienda lo publica (Easy si; Homecenter no)
     nombre          text NOT NULL,
     marca_id        integer REFERENCES marca,
     proveedor_id    integer REFERENCES proveedor,
@@ -88,6 +89,7 @@ CREATE TABLE producto (
 );
 CREATE INDEX producto_marca_idx ON producto (marca_id);
 CREATE INDEX producto_segmento_idx ON producto (segmento_id);
+CREATE INDEX producto_ean_idx ON producto (ean) WHERE ean IS NOT NULL;
 
 -- -------------------------------------------------------------------------------------
 -- Corridas (una por ejecución del scraper)
@@ -308,7 +310,8 @@ SELECT vc.retailer_id,
        a.precio_venta  AS precio_venta_anterior,
        round((o.precio_normal / NULLIF(a.precio_normal, 0) - 1) * 100, 2) AS variacion_precio_normal_pct,
        round((o.precio_venta  / NULLIF(a.precio_venta, 0)  - 1) * 100, 2) AS variacion_precio_venta_pct,
-       (vc.corrida_anterior_id IS NOT NULL AND a.producto_id IS NULL)      AS es_nuevo
+       (vc.corrida_anterior_id IS NOT NULL AND a.producto_id IS NULL)      AS es_nuevo,
+       p.ean
 FROM observacion o
 JOIN v_corrida vc     ON vc.id = o.corrida_id
 JOIN producto p       ON p.id = o.producto_id
