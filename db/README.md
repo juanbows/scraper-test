@@ -81,61 +81,38 @@ ORDER BY productos_competencia DESC;
 | `evento` (separado por " \| ") | una `promocion` con `tipo` = `evento` por cada evento |
 | `*_anterior`, `variacion_*`, `fecha_captura_anterior`, `dia_semana`, `tiene_promocion`, `promo_descripcion`, `ahorro_valor`, `tipos_precio` | no se guardan; se calculan en las vistas o no los necesita la web |
 
-## Supabase
+## Base local (DuckDB)
 
-Instalado en el proyecto `wpjxfiaimpdsyarsxzzu` (PostgreSQL 17, us-east-1), esquema `precios`, con el historial desde el 29-oct-2026.
+Desde 2026-12-10 la web ya no lee Supabase: lee `data/web.duckdb`, una base DuckDB en el mismo equipo. Tiene el mismo modelo y las mismas vistas que `schema.sql`, adaptados a DuckDB en `schema_local.sql` (secuencias en vez de identidades, sin claves foráneas, columnas calculadas virtuales). Se validó contra la base de Supabase antes de retirarla: `v_corrida`, `v_observacion` y `v_competencia_segmento` coinciden fila por fila y columna por columna en los dos esquemas, y los informes, hallazgos y novedades tienen los mismos conteos.
 
 **Archivos**
-- `schema.sql`: tablas, índices y vistas.
-- `supabase.sql`: roles, permisos y RLS. Se aplica después de `schema.sql` y se puede volver a correr.
-
-**Permisos**
-
-| Rol | Puede |
-|---|---|
-| `anon` (visitantes de la web, sin sesión) | Leer tablas y vistas. La web no pide inicio de sesión: quien tenga el enlace o la clave *publishable* puede leer todo el esquema. |
-| `authenticated` | Leer tablas y vistas (no se usa hoy). |
-| `cargador_precios` | Leer y escribir en `precios`, nada fuera de ese esquema. Lo usa `scripts/cargar_supabase.py`. |
-| `service_role` | Todo (clave de servidor de Supabase; no va en el navegador). |
-
-**Conexión del cargador**
-- Va en el archivo `.env` de la raíz del proyecto, que no se versiona: `DATABASE_URL=postgresql://cargador_precios.<ref>:<clave>@aws-0-us-east-1.pooler.supabase.com:5432/postgres?sslmode=require`.
-- Usa el pooler en modo sesión (IPv4), porque la conexión directa `db.<ref>.supabase.co` solo tiene IPv6.
-- Para cambiar la clave: generar una nueva, ejecutar `ALTER ROLE cargador_precios PASSWORD '...'` en el SQL Editor y actualizar el `.env`.
+- `schema.sql`: el modelo original en PostgreSQL. Sirve de referencia y para volver a montar la web sobre un servidor PostgreSQL si algún día hace falta.
+- `schema_local.sql`: el mismo modelo en DuckDB. Lo aplica solo `scripts/cargar_web.py`.
 
 **Carga**
-- `scripts/ejecutar_semanal.py` sube la corrida al final de cada captura semanal (paso 4) si existe el `.env`.
+- `scripts/ejecutar_semanal.py` carga la corrida al final de cada captura semanal.
+- `web/servir.py` también carga las corridas que falten al arrancar.
 - A mano:
 
 ```bash
-.venv/bin/python scripts/cargar_supabase.py                                     # sube las corridas que falten
-.venv/bin/python scripts/cargar_supabase.py --run-id 20261117_090001 --reemplazar
+.venv/bin/python scripts/cargar_web.py                                     # carga las corridas que falten (Homecenter)
+.venv/bin/python scripts/cargar_web.py --tienda easy                       # Easy
+.venv/bin/python scripts/cargar_web.py --run-id 20261117_090001 --reemplazar
 ```
 
 - Cada corrida entra en una transacción: si falla, no queda nada a medias y se puede repetir.
 - Si se vuelve a ejecutar, no duplica nada.
-- Al reemplazar una corrida se conserva su `id`, así que los informes que la usan como captura anterior siguen apuntando bien.
-
-**Web** ([`web/`](../web/README.md))
-- El esquema `precios` está expuesto en la Data API (*Project Settings → Data API → Exposed schemas*).
-- La web no pide inicio de sesión: lee con el rol `anon`. El registro público de usuarios sigue desactivado.
-- Desde el cliente: `supabase.schema('precios').from('v_precio_actual').select('*')`.
-
-## Pendiente
-
-1. **Archivos**: subir los Excel de precios e informe a Supabase Storage y guardar la URL en `corrida.excel_precios_url` e `informe.excel_url`.
-2. **Proyecto de la empresa**: el proyecto de Supabase está en una cuenta personal. Antes del traspaso hay que moverlo a una organización de la empresa (*Organization Settings → Transfer project*).
+- `data/web.duckdb` no se versiona y se puede borrar: la próxima carga la rehace completa desde los SQLite (menos de un minuto).
 
 ## Una base por tienda
 
-Cada tienda tiene su propio esquema en Supabase, con la misma estructura y los mismos permisos:
+Cada tienda tiene su propio esquema, con la misma estructura:
 
 | Esquema | Tienda | Historial local |
 |---|---|---|
 | `precios` | Homecenter (Sodimac) | `data/historial_homecenter.sqlite` |
 | `easy` | Easy | `data/historial_easy.sqlite` |
 
-`db/generar_sql.py <esquema>` produce el SQL de `schema.sql` y `supabase.sql` para otro esquema, listo para pegar en el SQL Editor. Hay que agregar ese esquema en *Data API → Exposed schemas*.
+Para sumar una tienda se agrega a `TIENDAS` en `scripts/cargar_web.py`; el esquema se crea solo.
 
-`producto.ean` guarda el código de barras cuando la tienda lo publica (Easy sí, Homecenter no). A un esquema creado antes de existir esa columna se le agrega con `db/generar_sql.py <esquema> --migrar-ean`.
-
+`producto.ean` guarda el código de barras cuando la tienda lo publica (Easy sí, Homecenter no).

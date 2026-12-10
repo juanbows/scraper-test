@@ -15,11 +15,15 @@ data/respaldos/
 .idea/
 .vscode/
 
-# Credenciales locales (conexion a Supabase)
+# Variables locales (ya no hacen falta credenciales: la web es local)
 .env
 
 # Metadatos de Windows al copiar archivos descargados a WSL
 *:Zone.Identifier
 
-# Datos locales del proyecto de Vercel
+# Datos locales de un antiguo vinculo con Vercel
 .vercel/
+
+# Base local de la web: la arma scripts/cargar_web.py desde los historiales SQLite.
+data/web.duckdb
+data/web.duckdb.wal

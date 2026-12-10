@@ -14,10 +14,10 @@ scripts/
   historial.py                   Base de datos y exportación del Excel de precios
   informe_semanal.py             Excel comparativo (y vista previa HTML para correo)
   scrape_easy.py                 Captura de precios en Easy (API de catálogo VTEX) -> data/historial_easy.sqlite
-  cargar_supabase.py             Sube las corridas a la base de la web (Supabase); --tienda easy para Easy
+  cargar_web.py                  Carga las corridas en la base local de la web (data/web.duckdb); --tienda easy para Easy
 db/
-  schema.sql, supabase.sql       Modelo de datos de la web y permisos en Supabase (ver db/README.md)
-web/                             Interfaz web: informe, precios con historial y descargas (ver web/README.md)
+  schema_local.sql               Modelo de datos de la web en DuckDB; schema.sql es el original en PostgreSQL (ver db/README.md)
+web/                             Interfaz web local: informe, precios con historial y descargas (ver web/README.md)
 data/
   historial_homecenter.sqlite    Historial de todas las capturas
   precios/                       Un Excel de precios por captura
@@ -56,9 +56,17 @@ Hace cuatro pasos y deja un log en `output/logs/ejecucion_<fecha>.log`:
 1. **Captura** (25 a 40 minutos): recorre Homecenter y guarda la corrida en `data/historial_homecenter.sqlite`. Cada producto queda con su precio anterior y la variación frente a la captura previa.
 2. **Excel de precios**: `data/precios/precios_homecenter_<fecha_hora>.xlsx`, con todos los productos de la corrida.
 3. **Excel comparativo**: `output/informes/informe_henkel_homecenter_<fecha>.xlsx` y su vista previa HTML (pensada para el cuerpo de un correo).
-4. **Carga a la base de la web (Supabase)**: sube la corrida, sus promociones y el informe con `scripts/cargar_supabase.py`. Solo corre si existe el archivo `.env` con la conexión; ver [db/README.md](db/README.md).
+4. **Carga a la base de la web**: guarda la corrida, sus promociones y el informe en `data/web.duckdb` con `scripts/cargar_web.py`; ver [db/README.md](db/README.md).
 
-Opciones: `--sin-competencia` (solo Henkel, unos 4 minutos), `--sin-informe` (solo captura y Excel de precios) y `--sin-web` (no sube a Supabase).
+Opciones: `--sin-competencia` (solo Henkel, unos 4 minutos), `--sin-informe` (solo captura y Excel de precios) y `--sin-web` (no actualiza la base de la web).
+
+### Ver la web
+
+```bash
+.venv/bin/python web/servir.py          # http://localhost:8080
+```
+
+Carga las corridas que falten y sirve la web en el equipo. No usa servicios en la nube: hasta 2026-12-10 la web estaba publicada en Vercel y leía de Supabase; ahora todo corre local. Detalle en [web/README.md](web/README.md).
 
 ### Programarlo cada martes
 
@@ -197,7 +205,7 @@ Desde el 24-nov-2026 también se captura **Easy** (easy.com.co), con su propia b
 - **Descuentos**: solo cuentan las diferencias de al menos 1 % entre precio de lista y precio de venta.
 - **Precio por unidad**: Easy no lo publica; se calcula del contenido (ml, g, l, kg, galón) o del nombre.
 - **Historial local**: `data/historial_easy.sqlite`, con un Excel por captura en `data/precios_easy/`.
-- **Base de la web**: el esquema `easy` en Supabase, separado de `precios` (Homecenter). Se sube con `scripts/cargar_supabase.py --tienda easy`.
+- **Base de la web**: el esquema `easy` de `data/web.duckdb`, separado de `precios` (Homecenter). Se carga con `scripts/cargar_web.py --tienda easy`.
 - **Corrida semanal**: `ejecutar_semanal.py` corre Easy primero y después Homecenter. Si Easy falla, Homecenter sigue. `--sin-easy` lo omite.
 
 Éxito (exito.com) no se captura: bloquea el acceso automatizado con Cloudflare y su robots.txt prohíbe la API.

@@ -1,11 +1,10 @@
-// Monitor de precios: lee las bases de Supabase (esquema `precios` = Homecenter/Sodimac, `easy` = Easy) sin inicio de sesion.
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+// Monitor de precios: lee la base local de la web (data/web.duckdb; esquema `precios` = Homecenter/Sodimac,
+// `easy` = Easy) a traves de servir.py.
+import { baseLocal } from './datos.js';
 import { CONFIG } from './config.js';
 
-const supabase = createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey, {
-  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-});
-const db = supabase.schema(CONFIG.schema);  // Homecenter (Sodimac): informe, descargas y sus precios
+const local = baseLocal();
+const db = local.schema(CONFIG.schema);  // Homecenter (Sodimac): informe, descargas y sus precios
 
 // Cada tienda tiene su base aparte (su esquema) y su pestana de precios.
 const SOURCES = {
@@ -285,7 +284,7 @@ async function loadAll() {
 // Precios actuales de una tienda (y su ultima captura).
 async function loadPrices(key) {
   const source = SOURCES[key];
-  const base = supabase.schema(source.schema);
+  const base = local.schema(source.schema);
   const [rows, latest] = await Promise.all([
     fetchAll(() => base.from('v_precio_actual').select(PRICE_COLUMNS).order('producto_id')),
     query(base.from('v_corrida').select('id, fecha, inicio').eq('es_ultima', true).limit(1)),
@@ -317,7 +316,7 @@ async function checkForUpdates() {
     }
     const easy = state.prices.easy;
     if (easy.loaded) {
-      const last = await query(supabase.schema(SOURCES.easy.schema).from('v_corrida').select('id, fecha').eq('es_ultima', true).limit(1));
+      const last = await query(local.schema(SOURCES.easy.schema).from('v_corrida').select('id, fecha').eq('es_ultima', true).limit(1));
       if ((last[0]?.id ?? null) !== (easy.latest?.id ?? null)) {
         await loadPrices('easy');
         if (currentTab() === 'precios-easy') renderPrecios('easy');
@@ -561,7 +560,7 @@ async function openHistory(row, key = 'sodimac') {
 
   let history;
   try {
-    history = await query(supabase.schema(source.schema).from('v_observacion')
+    history = await query(local.schema(source.schema).from('v_observacion')
       .select('fecha, precio_normal, precio_venta, precio_cmr, descuento_efectivo_pct, en_oferta, promociones, stock_estado')
       .eq('producto_id', row.producto_id).order('fecha'));
   } catch (error) {

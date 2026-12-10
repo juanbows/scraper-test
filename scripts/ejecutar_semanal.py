@@ -39,7 +39,7 @@ def main() -> None:
     parser.add_argument("--db", default=str(ROOT / "data" / "historial_homecenter.sqlite"), help="Base SQLite del historial de Homecenter.")
     parser.add_argument("--sin-competencia", action="store_true", help="Captura solo Henkel (en las dos tiendas).")
     parser.add_argument("--sin-informe", action="store_true", help="Sin informe comparativo de Homecenter.")
-    parser.add_argument("--sin-web", action="store_true", help="No sube las corridas a la base de la web (Supabase).")
+    parser.add_argument("--sin-web", action="store_true", help="No carga las corridas en la base local de la web (data/web.duckdb).")
     parser.add_argument("--sin-easy", action="store_true", help="No captura Easy.")
     args = parser.parse_args()
 
@@ -47,14 +47,14 @@ def main() -> None:
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     log_path = LOGS_DIR / f"ejecucion_{run_id}.log"
     print(f"Corrida {run_id} | log: {log_path}")
-    # La carga a la web solo corre si hay conexion configurada (.env o variable DATABASE_URL).
-    upload = not args.sin_web and ((ROOT / ".env").exists() or bool(os.environ.get("DATABASE_URL")))
+    # La base de la web es local (data/web.duckdb): siempre se actualiza, salvo --sin-web.
+    upload = not args.sin_web
     easy = not args.sin_easy
     total = (2 if easy and upload else 1 if easy else 0) + (4 if upload else 3)
     step = iter(range(1, total + 1))
     label = lambda text: f"{next(step)}/{total} {text}"
     competition = ["--sin-competencia"] if args.sin_competencia else []
-    homecenter_upload = ["scripts/cargar_supabase.py", "--tienda", "homecenter", "--db", args.db] + (["--sin-informe"] if args.sin_informe else [])
+    homecenter_upload = ["scripts/cargar_web.py", "--tienda", "homecenter", "--db", args.db] + (["--sin-informe"] if args.sin_informe else [])
     easy_ok = True
 
     with open(log_path, "a", encoding="utf-8") as log:
@@ -63,7 +63,7 @@ def main() -> None:
             easy_ok = run_step(label("Easy: captura de precios (menos de 1 minuto)"),
                                ["scripts/scrape_easy.py", "--run-id", run_id, "--excel", *competition], log) == 0
             if upload:
-                easy_ok = run_step(label("Easy: carga a la web (Supabase)"), ["scripts/cargar_supabase.py", "--tienda", "easy"], log) == 0 and easy_ok
+                easy_ok = run_step(label("Easy: carga a la base de la web"), ["scripts/cargar_web.py", "--tienda", "easy"], log) == 0 and easy_ok
 
         if run_step(label("Homecenter: captura de precios (25 a 40 minutos)"),
                     ["scripts/scrape_homecenter_henkel.py", "--run-id", run_id, "--db", args.db, *competition], log) != 0:
@@ -76,7 +76,7 @@ def main() -> None:
         if not args.sin_informe:
             report_ok = run_step(label("Homecenter: informe comparativo"), ["scripts/informe_semanal.py", "--db", args.db], log) == 0
         if upload:
-            upload_ok = run_step(label("Homecenter: carga a la web (Supabase)"), homecenter_upload, log) == 0
+            upload_ok = run_step(label("Homecenter: carga a la base de la web"), homecenter_upload, log) == 0
 
     if easy:
         print(f"Easy: Excel en data/precios_easy/precios_easy_{run_id}.xlsx" if easy_ok else "Easy fallo; revisar el log (Homecenter no se ve afectado).")
@@ -84,7 +84,7 @@ def main() -> None:
     if not args.sin_informe:
         print("Informe: output/informes/" if report_ok else "El informe fallo; revisar el log.")
     if upload:
-        print("Base de la web actualizada." if upload_ok else "La carga de Homecenter a la web fallo; repetir con scripts/cargar_supabase.py.")
+        print("Base de la web actualizada." if upload_ok else "La carga de Homecenter a la web fallo; repetir con scripts/cargar_web.py.")
     sys.exit(0 if export_ok and report_ok and upload_ok and easy_ok else 1)
 
 

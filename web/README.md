@@ -1,6 +1,6 @@
 # Monitor de precios Homecenter (web)
 
-Interfaz web para consultar la base de Supabase (esquema `precios`). Es un sitio estático: HTML, CSS y JavaScript, sin compilación. Las librerías se cargan desde CDN: `supabase-js` (jsDelivr) y SheetJS (cdn.sheetjs.com, solo al descargar).
+Interfaz web para consultar la base local de precios (`data/web.duckdb`, esquemas `precios` y `easy`). HTML, CSS y JavaScript sin compilación, servidos por `servir.py`, que también responde las consultas a la base. SheetJS se carga desde cdn.sheetjs.com solo al descargar un Excel.
 
 ## Secciones
 
@@ -13,50 +13,26 @@ Interfaz web para consultar la base de Supabase (esquema `precios`). Es un sitio
 ## Archivos
 
 - `index.html`, `styles.css`, `app.js`: la aplicación.
-- `config.js`: URL del proyecto y clave *publishable* de Supabase, esquema, minutos entre revisiones y rutas de los logos.
+- `datos.js`: cliente de la base local (consultas a `servir.py` en `/api/consulta`).
+- `servir.py`: servidor local. Sirve estos archivos sin caché, responde las consultas (solo lectura, tablas y columnas validadas) y al arrancar carga las corridas que falten.
+- `config.js`: esquema, minutos entre revisiones y rutas de los logos.
 - `assets/`: logos (ver [assets/LEEME.md](assets/LEEME.md)).
 
-## Probar en el equipo
+## Correr en el equipo
 
 ```bash
-cd web
-python3 -m http.server 8000
-# abrir http://localhost:8000
+.venv/bin/python web/servir.py          # desde la raíz del proyecto; http://localhost:8080
+.venv/bin/python web/servir.py 8090     # otro puerto
 ```
 
-Tiene que abrirse desde un servidor (`http://`), no con doble clic sobre `index.html`. Los módulos de JavaScript no cargan desde `file://`.
+Necesita el entorno del proyecto (`.venv`, con `duckdb` y `pandas`): `servir.py` usa `scripts/cargar_web.py`. Escucha solo en `127.0.0.1`, así que no queda expuesta a la red. Tiene que abrirse desde ese servidor (`http://`), no con doble clic sobre `index.html`.
 
-## Acceso
-
-La web **no pide inicio de sesión**: entra quien tenga el enlace.
-
-- **Qué puede hacer quien entra**: solo leer. RLS da `SELECT` a los roles `anon` y `authenticated`, y la escritura queda únicamente para `cargador_precios`. Intentar escribir con la clave de la web responde `permission denied`.
-- **El enlace equivale al acceso**: cualquiera que lo tenga, o que lo reciba reenviado, ve todo el informe y puede descargar el historial.
-- **La clave *publishable* de `config.js` también da lectura** a todo el esquema `precios` a través de la API, aunque no se use la web. Por eso el repositorio que la contiene debe ser privado.
-- **La página no se indexa**: tiene `noindex, nofollow`, así que los buscadores no deberían mostrarla, pero eso no impide que alguien con el enlace entre.
-- **Para volver a exigir inicio de sesión**: quitar `anon` de `db/supabase.sql` (los GRANT y la política `lectura_web`), aplicarlo y crear los usuarios en *Authentication → Users*. Haría falta además volver a poner la pantalla de ingreso en la web.
+La base se abre en cada consulta y se cierra al terminar: la corrida semanal puede escribir en ella con el servidor encendido, y la página detecta la captura nueva sola (revisa cada 5 minutos).
 
 ## Seguridad
 
 - Los textos que vienen de Homecenter (nombres de producto, promociones) se insertan siempre como texto, nunca como HTML.
 - Los enlaces a productos solo se aceptan si apuntan a `https://www.homecenter.com.co/`.
-
-## Publicación (Vercel)
-
-- **Dirección**: https://monitor-precios-henkel.vercel.app (proyecto `monitor-precios-henkel` en la cuenta `juanbows-projects` de Vercel).
-- **Los datos se actualizan solos**: la página lee directamente de Supabase. Solo hay que volver a publicar si cambia el código de la web:
-
-```bash
-cd web
-vercel deploy --prod
-```
-
-- **Qué se sube**: `.vercelignore` deja fuera `servir.py`, este README, los logos originales y los archivos `.env*`.
-- **Cabeceras**: `vercel.json` agrega `X-Robots-Tag: noindex` (no indexar) y `Cache-Control` para que siempre se vea la última versión.
-- **Vínculo local**: `vercel link` crea `web/.vercel/` y `web/.env.local`, que tienen el token de Vercel y no se versionan.
-- **Traspaso**: el proyecto está en una cuenta personal. Hay que transferirlo a una cuenta de la empresa (*Settings → General → Transfer Project*), junto con Supabase y GitHub.
-
-Para verla en el equipo sin publicar: `python3 servir.py` desde `web/` (servidor local sin caché).
 
 ## Diseño
 

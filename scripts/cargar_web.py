@@ -1,13 +1,14 @@
-"""Carga las corridas del historial SQLite en la base PostgreSQL de la web (Supabase), esquema `precios`.
+"""Carga las corridas del historial SQLite en la base local de la web (DuckDB, data/web.duckdb).
 
 Uso (desde la carpeta del proyecto):
-    python scripts/cargar_supabase.py                                   # sube las corridas que aún no están en la base
-    python scripts/cargar_supabase.py --run-id 20261117_090001 --reemplazar
-    python scripts/cargar_supabase.py --sin-informe                     # sin indicadores, hallazgos ni novedades
-    python scripts/cargar_supabase.py --tienda easy                     # sube Easy a su esquema `easy`
+    python scripts/cargar_web.py                                   # carga las corridas que aún no están en la base
+    python scripts/cargar_web.py --run-id 20261117_090001 --reemplazar
+    python scripts/cargar_web.py --sin-informe                     # sin indicadores, hallazgos ni novedades
+    python scripts/cargar_web.py --tienda easy                     # carga Easy en su esquema `easy`
 
-Conexión: variable de entorno DATABASE_URL, o archivo .env en la raíz del proyecto con la línea
-DATABASE_URL=postgresql://cargador_precios.<ref>:<clave>@<host-del-pooler>:5432/postgres
+La base se crea sola la primera vez (db/schema_local.sql). Se puede borrar data/web.duckdb en
+cualquier momento: la próxima carga la rehace completa desde los SQLite del historial.
+Hasta 2026-12-10 este script subía las corridas a Supabase (PostgreSQL, db/schema.sql).
 
 Cada corrida se carga en una sola transacción: si algo falla, no queda nada a medias y se puede repetir.
 """
@@ -15,8 +16,8 @@ Cada corrida se carga en una sola transacción: si algo falla, no queda nada a m
 from __future__ import annotations
 
 import argparse
+import json
 import math
-import os
 import sqlite3
 import sys
 from collections import Counter
@@ -25,16 +26,17 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import duckdb
 import pandas as pd
-import psycopg
-from psycopg.types.json import Jsonb
 
 import historial
 from scrape_homecenter_henkel import COLOMBIA_TZ, DEFAULT_BRANDS, money_text, segment_key, slugify
 
 
 ROOT = historial.ROOT
-# Cada tienda tiene su base aparte en Supabase (su propio esquema) y su historial SQLite local.
+WEB_DB = ROOT / "data" / "web.duckdb"
+SCHEMA_SQL = ROOT / "db" / "schema_local.sql"
+# Cada tienda tiene su propio esquema en la base de la web y su historial SQLite local.
 TIENDAS = {
     "homecenter": {
         "schema": "precios",
@@ -55,17 +57,16 @@ VALID_RUN_STATES = ("completa", "con_errores")
 
 # ---------- utilidades ----------
 
-def database_url() -> str:
-    url = os.environ.get("DATABASE_URL")
-    env_file = ROOT / ".env"
-    if not url and env_file.exists():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            key, _, value = line.partition("=")
-            if key.strip() == "DATABASE_URL":
-                url = value.strip().strip('"').strip("'")
-    if not url:
-        raise SystemExit("Falta DATABASE_URL (variable de entorno o archivo .env en la raíz del proyecto).")
-    return url
+def connect(path: Path = WEB_DB, read_only: bool = False) -> duckdb.DuckDBPyConnection:
+    """Conexión a la base de la web. Al escribir, crea los esquemas y vistas que falten."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = duckdb.connect(str(path), read_only=read_only)
+    conn.execute("SET TimeZone = 'America/Bogota'")
+    if not read_only:
+        ddl = SCHEMA_SQL.read_text(encoding="utf-8")
+        for tienda in TIENDAS.values():
+            conn.execute(ddl.replace("__S__", tienda["schema"]))
+    return conn
 
 
 def clean(value: Any) -> Any:
@@ -104,37 +105,44 @@ def parse_attributes(text: Any) -> dict[str, str]:
     return attributes
 
 
-def id_map(conn: psycopg.Connection, query: str, params: tuple) -> dict[Any, int]:
+def _executemany(conn: duckdb.DuckDBPyConnection, query: str, rows: list[tuple]) -> None:
+    if rows:
+        conn.executemany(query, rows)
+
+
+def id_map(conn: duckdb.DuckDBPyConnection, query: str, params: tuple) -> dict[Any, int]:
+    # Las listas vacías no tienen tipo en DuckDB; sin claves no hay nada que buscar.
+    if any(isinstance(p, list) and not p for p in params):
+        return {}
     return {key: row_id for key, row_id in conn.execute(query, params).fetchall()}
 
 
 # ---------- catálogo ----------
 
-def upsert_catalog(conn: psycopg.Connection, retailer_id: int, rows: pd.DataFrame, update_products: bool) -> dict[str, int]:
+def upsert_catalog(conn: duckdb.DuckDBPyConnection, retailer_id: int, rows: pd.DataFrame, update_products: bool) -> dict[str, int]:
     found = rows[rows["encontrado"] == 1]
 
     brands = {slugify(name): name for name in found["marca"].dropna().unique()}
-    with conn.cursor() as cur:
-        cur.executemany(
-            "INSERT INTO marca (nombre, slug, es_henkel) VALUES (%s, %s, %s) ON CONFLICT (slug) DO NOTHING",
-            [(name, slug, slug in DEFAULT_BRANDS) for slug, name in brands.items()],
-        )
-        providers = sorted(found["proveedor"].dropna().unique())
-        cur.executemany(
-            "INSERT INTO proveedor (nombre, es_henkel) VALUES (%s, %s) ON CONFLICT (nombre) DO NOTHING",
-            [(name, "henkel" in name.lower()) for name in providers],
-        )
-        segments: dict[str, Counter] = {}
-        for name in found["segmento"].dropna():
-            segments.setdefault(segment_key(name), Counter())[name] += 1
-        cur.executemany(
-            "INSERT INTO segmento (retailer_id, nombre, clave) VALUES (%s, %s, %s) ON CONFLICT (retailer_id, clave) DO NOTHING",
-            [(retailer_id, names.most_common(1)[0][0], key) for key, names in segments.items()],
-        )
+    _executemany(conn, 
+        "INSERT INTO marca (nombre, slug, es_henkel) VALUES (?, ?, ?) ON CONFLICT (slug) DO NOTHING",
+        [(name, slug, slug in DEFAULT_BRANDS) for slug, name in brands.items()],
+    )
+    providers = sorted(found["proveedor"].dropna().unique())
+    _executemany(conn, 
+        "INSERT INTO proveedor (nombre, es_henkel) VALUES (?, ?) ON CONFLICT (nombre) DO NOTHING",
+        [(name, "henkel" in name.lower()) for name in providers],
+    )
+    segments: dict[str, Counter] = {}
+    for name in found["segmento"].dropna():
+        segments.setdefault(segment_key(name), Counter())[name] += 1
+    _executemany(conn, 
+        "INSERT INTO segmento (retailer_id, nombre, clave) VALUES (?, ?, ?) ON CONFLICT (retailer_id, clave) DO NOTHING",
+        [(retailer_id, names.most_common(1)[0][0], key) for key, names in segments.items()],
+    )
 
-    brand_ids = id_map(conn, "SELECT slug, id FROM marca WHERE slug = ANY(%s)", (list(brands),))
-    provider_ids = id_map(conn, "SELECT nombre, id FROM proveedor WHERE nombre = ANY(%s)", (providers,))
-    segment_ids = id_map(conn, "SELECT clave, id FROM segmento WHERE retailer_id = %s AND clave = ANY(%s)", (retailer_id, list(segments)))
+    brand_ids = id_map(conn, "SELECT slug, id FROM marca WHERE list_contains(?::VARCHAR[], slug)", (list(brands),))
+    provider_ids = id_map(conn, "SELECT nombre, id FROM proveedor WHERE list_contains(?::VARCHAR[], nombre)", (providers,))
+    segment_ids = id_map(conn, "SELECT clave, id FROM segmento WHERE retailer_id = ? AND list_contains(?::VARCHAR[], clave)", (retailer_id, list(segments)))
 
     # Árbol de categorías: un registro por nivel del breadcrumb, de la raíz hacia abajo.
     paths = {tuple(path.split(" > ")) for path in found["ruta_categoria"].dropna()}
@@ -142,13 +150,12 @@ def upsert_catalog(conn: psycopg.Connection, retailer_id: int, rows: pd.DataFram
     category_ids: dict[str, int] = {}
     for depth in sorted({len(parts) for parts in levels}):
         batch = [parts for parts in levels if len(parts) == depth]
-        with conn.cursor() as cur:
-            cur.executemany(
-                "INSERT INTO categoria (retailer_id, nombre, padre_id, ruta) VALUES (%s, %s, %s, %s) ON CONFLICT (retailer_id, ruta) DO NOTHING",
-                [(retailer_id, parts[-1], category_ids.get(" > ".join(parts[:-1])), " > ".join(parts)) for parts in batch],
-            )
+        _executemany(conn, 
+            "INSERT INTO categoria (retailer_id, nombre, padre_id, ruta) VALUES (?, ?, ?, ?) ON CONFLICT (retailer_id, ruta) DO NOTHING",
+            [(retailer_id, parts[-1], category_ids.get(" > ".join(parts[:-1])), " > ".join(parts)) for parts in batch],
+        )
         category_ids |= id_map(
-            conn, "SELECT ruta, id FROM categoria WHERE retailer_id = %s AND ruta = ANY(%s)", (retailer_id, [" > ".join(p) for p in batch])
+            conn, "SELECT ruta, id FROM categoria WHERE retailer_id = ? AND list_contains(?::VARCHAR[], ruta)", (retailer_id, [" > ".join(p) for p in batch])
         )
 
     on_conflict = (
@@ -173,7 +180,7 @@ def upsert_catalog(conn: psycopg.Connection, retailer_id: int, rows: pd.DataFram
                 category_ids.get(row.ruta_categoria) if clean(row.ruta_categoria) else None,
                 clean(row.contenido),
                 clean(row.url),
-                Jsonb(parse_attributes(row.atributos)),
+                json.dumps(parse_attributes(row.atributos)),
                 clean(getattr(row, "ean", None)),
             )
         )
@@ -182,22 +189,21 @@ def upsert_catalog(conn: psycopg.Connection, retailer_id: int, rows: pd.DataFram
         (retailer_id, row.product_id, clean(row.sku), f"Producto {row.product_id}", clean(row.url))
         for row in rows[rows["encontrado"] != 1].drop_duplicates("product_id").itertuples(index=False)
     ]
-    with conn.cursor() as cur:
-        cur.executemany(
-            f"""INSERT INTO producto (retailer_id, id_externo, sku, nombre, marca_id, proveedor_id, segmento_id, categoria_id,
-                                      contenido, url, atributos, ean)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (retailer_id, id_externo) {on_conflict}""",
-            products,
-        )
-        cur.executemany(
-            """INSERT INTO producto (retailer_id, id_externo, sku, nombre, url) VALUES (%s, %s, %s, %s, %s)
-               ON CONFLICT (retailer_id, id_externo) DO NOTHING""",
-            missing,
-        )
+    _executemany(conn, 
+        f"""INSERT INTO producto (retailer_id, id_externo, sku, nombre, marca_id, proveedor_id, segmento_id, categoria_id,
+                                  contenido, url, atributos, ean)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (retailer_id, id_externo) {on_conflict}""",
+        products,
+    )
+    _executemany(conn, 
+        """INSERT INTO producto (retailer_id, id_externo, sku, nombre, url) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (retailer_id, id_externo) DO NOTHING""",
+        missing,
+    )
     return {"segmentos": segment_ids} | {
         "productos": id_map(
-            conn, "SELECT id_externo, id FROM producto WHERE retailer_id = %s AND id_externo = ANY(%s)", (retailer_id, list(rows["product_id"].unique()))
+            conn, "SELECT id_externo, id FROM producto WHERE retailer_id = ? AND list_contains(?::VARCHAR[], id_externo)", (retailer_id, list(rows["product_id"].unique()))
         )
     }
 
@@ -227,7 +233,7 @@ def promotions(row: Any) -> list[tuple]:
     return items
 
 
-def insert_observations(conn: psycopg.Connection, run_pk: int, rows: pd.DataFrame, ids: dict[str, dict]) -> tuple[int, int]:
+def insert_observations(conn: duckdb.DuckDBPyConnection, run_pk: int, rows: pd.DataFrame, ids: dict[str, dict]) -> tuple[int, int]:
     observations, promos = [], []
     for row in rows.drop_duplicates("product_id", keep="first").itertuples(index=False):
         product_pk = ids["productos"][row.product_id]
@@ -243,26 +249,25 @@ def insert_observations(conn: psycopg.Connection, run_pk: int, rows: pd.DataFram
             )
         )
         promos.extend((run_pk, product_pk, *promo) for promo in promotions(row))
-    with conn.cursor() as cur:
-        cur.executemany(
-            """INSERT INTO observacion (corrida_id, producto_id, capturado_en, grupo, segmento_id, origen, encontrado, fuente_datos,
-                                        observacion, precio_normal, precio_venta, precio_cmr, precio_unidad, unidad_medida, stock_estado,
-                                        disponible_domicilio, disponible_retiro_tienda, disponible_compra_tienda, calificacion, num_resenas)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-            observations,
-        )
-        cur.executemany(
-            """INSERT INTO promocion (corrida_id, producto_id, tipo, subtipo, descripcion, precio_promocional, descuento_pct,
-                                      cantidad_minima, precio_unitario, vigente_desde, vigente_hasta, badge)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-            promos,
-        )
+    _executemany(conn, 
+        """INSERT INTO observacion (corrida_id, producto_id, capturado_en, grupo, segmento_id, origen, encontrado, fuente_datos,
+                                    observacion, precio_normal, precio_venta, precio_cmr, precio_unidad, unidad_medida, stock_estado,
+                                    disponible_domicilio, disponible_retiro_tienda, disponible_compra_tienda, calificacion, num_resenas)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        observations,
+    )
+    _executemany(conn, 
+        """INSERT INTO promocion (corrida_id, producto_id, tipo, subtipo, descripcion, precio_promocional, descuento_pct,
+                                  cantidad_minima, precio_unitario, vigente_desde, vigente_hasta, badge)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        promos,
+    )
     return len(observations), len(promos)
 
 
 # ---------- informe ----------
 
-def insert_report(conn: psycopg.Connection, sqlite_path: Path, run: dict[str, Any], run_pk: int, retailer_id: int) -> str:
+def insert_report(conn: duckdb.DuckDBPyConnection, sqlite_path: Path, run: dict[str, Any], run_pk: int, retailer_id: int) -> str:
     import informe_semanal  # se importa aquí: solo hace falta si se carga el informe
 
     day = date.fromisoformat(run["inicio"][:10])
@@ -270,11 +275,11 @@ def insert_report(conn: psycopg.Connection, sqlite_path: Path, run: dict[str, An
     if report.detail.empty or str(report.detail["run_id"].iloc[0]) != run["run_id"]:
         return "sin informe (hay otra corrida más reciente ese mismo día)"
 
-    previous_pk = conn.execute("SELECT corrida_anterior_id FROM v_corrida WHERE id = %s", (run_pk,)).fetchone()
+    previous_pk = conn.execute("SELECT corrida_anterior_id FROM v_corrida WHERE id = ?", (run_pk,)).fetchone()
     month_pk = conn.execute(
         """SELECT id FROM corrida
-           WHERE retailer_id = %s AND publicada AND estado = ANY(%s)
-             AND fecha BETWEEN %s AND %s
+           WHERE retailer_id = ? AND publicada AND list_contains(?::VARCHAR[], estado)
+             AND fecha BETWEEN ? AND ?
            ORDER BY inicio DESC LIMIT 1""",
         (retailer_id, list(VALID_RUN_STATES), day - timedelta(days=36), day - timedelta(days=28)),
     ).fetchone()
@@ -286,22 +291,21 @@ def insert_report(conn: psycopg.Connection, sqlite_path: Path, run: dict[str, An
     }
     report_pk = conn.execute(
         """INSERT INTO informe (corrida_id, corrida_anterior_id, corrida_4_semanas_id, asunto, subtitulo, indicadores)
-           VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
-        (run_pk, previous_pk[0] if previous_pk else None, month_pk[0] if month_pk else None, report.subject, report.subtitle, Jsonb(indicators)),
+           VALUES (?, ?, ?, ?, ?, ?) RETURNING id""",
+        (run_pk, previous_pk[0] if previous_pk else None, month_pk[0] if month_pk else None, report.subject, report.subtitle, json.dumps(indicators)),
     ).fetchone()[0]
 
     findings = [("Alerta", text) for text in report.warnings] + list(report.insights)
-    with conn.cursor() as cur:
-        cur.executemany(
-            "INSERT INTO informe_hallazgo (informe_id, orden, tema, texto) VALUES (%s, %s, %s, %s)",
-            [(report_pk, order, topic, text) for order, (topic, text) in enumerate(findings, start=1)],
-        )
+    _executemany(conn, 
+        "INSERT INTO informe_hallazgo (informe_id, orden, tema, texto) VALUES (?, ?, ?, ?)",
+        [(report_pk, order, topic, text) for order, (topic, text) in enumerate(findings, start=1)],
+    )
 
     novelties = pd.concat(
         [report.novelties_table.assign(grupo="Henkel"), report.competition_novelties.assign(grupo="Competencia")], ignore_index=True
     )
     product_ids = id_map(
-        conn, "SELECT id_externo, id FROM producto WHERE retailer_id = %s AND id_externo = ANY(%s)",
+        conn, "SELECT id_externo, id FROM producto WHERE retailer_id = ? AND list_contains(?::VARCHAR[], id_externo)",
         (retailer_id, [str(value) for value in novelties["product_id"].dropna().unique()]),
     )
     values, skipped = [], 0
@@ -311,76 +315,91 @@ def insert_report(conn: psycopg.Connection, sqlite_path: Path, run: dict[str, An
             skipped += 1
             continue
         values.append((report_pk, product_pk, item.grupo, item.tipo, clean(item.antes), clean(item.ahora), clean(item.variacion_pct), clean(item.detalle) or None))
-    with conn.cursor() as cur:
-        cur.executemany(
-            """INSERT INTO novedad (informe_id, producto_id, grupo, tipo, antes, ahora, variacion_pct, detalle)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-            values,
-        )
+    _executemany(conn, 
+        """INSERT INTO novedad (informe_id, producto_id, grupo, tipo, antes, ahora, variacion_pct, detalle)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        values,
+    )
     note = f", {skipped} novedades sin producto en la base" if skipped else ""
     return f"informe: {len(findings)} hallazgos, {len(values)} novedades{note}"
 
 
 # ---------- corrida ----------
 
-def load_run(conn: psycopg.Connection, sqlite_conn: sqlite3.Connection, sqlite_path: Path, run: dict[str, Any],
+def load_run(conn: duckdb.DuckDBPyConnection, sqlite_conn: sqlite3.Connection, sqlite_path: Path, run: dict[str, Any],
              replace: bool, with_report: bool, retailer: tuple[str, str, str]) -> str:
-    with conn.transaction():
-        retailer_id = conn.execute(
-            """INSERT INTO retailer (codigo, nombre, sitio_url) VALUES (%s, %s, %s)
-               ON CONFLICT (codigo) DO UPDATE SET nombre = EXCLUDED.nombre RETURNING id""",
-            retailer,
-        ).fetchone()[0]
-        existing = conn.execute("SELECT id FROM corrida WHERE run_id = %s", (run["run_id"],)).fetchone()
-        if existing and not replace:
-            return "ya estaba en la base"
+    conn.begin()
+    try:
+        summary = _load_run(conn, sqlite_conn, sqlite_path, run, replace, with_report, retailer)
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
+    return summary
 
-        rows = pd.read_sql_query(
-            "SELECT * FROM capturas WHERE run_id = ?", sqlite_conn, params=(run["run_id"],), dtype={"product_id": str, "sku": str}
-        )
-        newest = conn.execute(
-            "SELECT max(inicio) FROM corrida WHERE retailer_id = %s AND run_id <> %s", (retailer_id, run["run_id"])
-        ).fetchone()[0]
-        started = local_moment(run["inicio"])
-        publish = run["estado"] in VALID_RUN_STATES and not rows.empty
-        values = (
-            retailer_id, started.date(), started, local_moment(run["fin"]), run["estado"],
-            bool(run["productos_competencia"]), run["productos_henkel"], run["productos_competencia"],
-            run["fichas_sin_datos"], run["fichas_desde_listado"], run["detalle"], publish, run["run_id"],
-        )
-        if existing:
-            # Se conserva el id de la corrida: otros informes pueden apuntar a ella como captura anterior.
-            run_pk = existing[0]
-            conn.execute("DELETE FROM informe WHERE corrida_id = %s", (run_pk,))
-            conn.execute("DELETE FROM observacion WHERE corrida_id = %s", (run_pk,))
-            conn.execute(
-                """UPDATE corrida SET retailer_id = %s, fecha = %s, inicio = %s, fin = %s, estado = %s, incluye_competencia = %s,
-                                      productos_henkel = %s, productos_competencia = %s, fichas_sin_datos = %s,
-                                      fichas_desde_listado = %s, detalle = %s, publicada = %s
-                   WHERE run_id = %s""",
-                values,
-            )
-        else:
-            run_pk = conn.execute(
-                """INSERT INTO corrida (retailer_id, fecha, inicio, fin, estado, incluye_competencia, productos_henkel,
-                                        productos_competencia, fichas_sin_datos, fichas_desde_listado, detalle, publicada, run_id)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-                values,
-            ).fetchone()[0]
-        if rows.empty:
-            return f"corrida {run['estado']} sin productos"
 
-        ids = upsert_catalog(conn, retailer_id, rows, update_products=newest is None or started >= newest)
-        observations, promos = insert_observations(conn, run_pk, rows, ids)
-        summary = f"{observations} observaciones, {promos} promociones"
-        if with_report and publish:
-            summary += "; " + insert_report(conn, sqlite_path, run, run_pk, retailer_id)
-        return summary
+def _load_run(conn: duckdb.DuckDBPyConnection, sqlite_conn: sqlite3.Connection, sqlite_path: Path, run: dict[str, Any],
+              replace: bool, with_report: bool, retailer: tuple[str, str, str]) -> str:
+    retailer_id = conn.execute(
+        """INSERT INTO retailer (codigo, nombre, sitio_url) VALUES (?, ?, ?)
+           ON CONFLICT (codigo) DO UPDATE SET nombre = EXCLUDED.nombre RETURNING id""",
+        retailer,
+    ).fetchone()[0]
+    existing = conn.execute("SELECT id FROM corrida WHERE run_id = ?", (run["run_id"],)).fetchone()
+    if existing and not replace:
+        return "ya estaba en la base"
+
+    rows = pd.read_sql_query(
+        "SELECT * FROM capturas WHERE run_id = ?", sqlite_conn, params=(run["run_id"],), dtype={"product_id": str, "sku": str}
+    )
+    newest = conn.execute(
+        "SELECT max(inicio) FROM corrida WHERE retailer_id = ? AND run_id <> ?", (retailer_id, run["run_id"])
+    ).fetchone()[0]
+    started = local_moment(run["inicio"])
+    publish = run["estado"] in VALID_RUN_STATES and not rows.empty
+    values = (
+        retailer_id, started.date(), started, local_moment(run["fin"]), run["estado"],
+        bool(run["productos_competencia"]), run["productos_henkel"], run["productos_competencia"],
+        run["fichas_sin_datos"], run["fichas_desde_listado"], run["detalle"], publish, run["run_id"],
+    )
+    if existing:
+        # Se conserva el id de la corrida: otros informes pueden apuntar a ella como captura anterior.
+        run_pk = existing[0]
+        # Sin claves foráneas en DuckDB: el borrado en cascada de PostgreSQL se hace en orden.
+        informes = "SELECT id FROM informe WHERE corrida_id = ?"
+        conn.execute(f"DELETE FROM novedad WHERE informe_id IN ({informes})", (run_pk,))
+        conn.execute(f"DELETE FROM informe_hallazgo WHERE informe_id IN ({informes})", (run_pk,))
+        conn.execute("DELETE FROM informe WHERE corrida_id = ?", (run_pk,))
+        conn.execute("DELETE FROM promocion WHERE corrida_id = ?", (run_pk,))
+        conn.execute("DELETE FROM observacion WHERE corrida_id = ?", (run_pk,))
+        conn.execute(
+            """UPDATE corrida SET retailer_id = ?, fecha = ?, inicio = ?, fin = ?, estado = ?, incluye_competencia = ?,
+                                  productos_henkel = ?, productos_competencia = ?, fichas_sin_datos = ?,
+                                  fichas_desde_listado = ?, detalle = ?, publicada = ?
+               WHERE run_id = ?""",
+            values,
+        )
+    else:
+        run_pk = conn.execute(
+            """INSERT INTO corrida (retailer_id, fecha, inicio, fin, estado, incluye_competencia, productos_henkel,
+                                    productos_competencia, fichas_sin_datos, fichas_desde_listado, detalle, publicada, run_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+            values,
+        ).fetchone()[0]
+    if rows.empty:
+        return f"corrida {run['estado']} sin productos"
+
+    ids = upsert_catalog(conn, retailer_id, rows, update_products=newest is None or started >= newest)
+    observations, promos = insert_observations(conn, run_pk, rows, ids)
+    summary = f"{observations} observaciones, {promos} promociones"
+    if with_report and publish:
+        summary += "; " + insert_report(conn, sqlite_path, run, run_pk, retailer_id)
+    return summary
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Sube las corridas del historial SQLite a la base de la web (Supabase).")
-    parser.add_argument("--tienda", choices=sorted(TIENDAS), default="homecenter", help="Tienda a subir (cada una tiene su esquema).")
+    parser = argparse.ArgumentParser(description="Carga las corridas del historial SQLite en la base local de la web (data/web.duckdb).")
+    parser.add_argument("--tienda", choices=sorted(TIENDAS), default="homecenter", help="Tienda a cargar (cada una tiene su esquema).")
     parser.add_argument("--db", default=None, help="Base SQLite del historial. Por defecto, la de la tienda.")
     parser.add_argument("--run-id", default=None, help="Solo esta corrida. Por defecto, todas las que falten en la base.")
     parser.add_argument("--reemplazar", action="store_true", help="Si la corrida ya está en la base, la borra y la vuelve a cargar.")
@@ -392,10 +411,8 @@ def main() -> None:
     if not sqlite_path.exists():
         raise SystemExit(f"No existe {sqlite_path}: todavía no hay capturas de {args.tienda}.")
     with_report = tienda["informe"] and not args.sin_informe
-    with closing(sqlite3.connect(sqlite_path)) as sqlite_conn, psycopg.connect(
-        database_url(), autocommit=True, prepare_threshold=None, connect_timeout=20, application_name="cargar_supabase"
-    ) as conn:
-        conn.execute(f"SET search_path TO {tienda['schema']}")
+    with closing(sqlite3.connect(sqlite_path)) as sqlite_conn, closing(connect()) as conn:
+        conn.execute(f"SET search_path = '{tienda['schema']}'")
         sqlite_conn.row_factory = sqlite3.Row
         query = "SELECT * FROM corridas" + (" WHERE run_id = ?" if args.run_id else "") + " ORDER BY inicio"
         runs = [dict(row) for row in sqlite_conn.execute(query, (args.run_id,) if args.run_id else ())]

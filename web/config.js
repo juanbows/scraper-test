@@ -1,8 +1,5 @@
-// Configuracion publica de la web. La clave publishable esta pensada para ir en el navegador:
-// la web es de acceso abierto (sin inicio de sesion): con ella se puede LEER el esquema precios, nunca escribir (RLS).
+// Configuracion de la web. Los datos salen de la base local (data/web.duckdb) que sirve servir.py.
 export const CONFIG = {
-  supabaseUrl: 'https://wpjxfiaimpdsyarsxzzu.supabase.co',
-  supabaseKey: 'sb_publishable_TutUBdZbq2RNpqjn1S_Hug_5H14Df6h',
   schema: 'precios',
   // Revisar si hay una captura nueva cada 5 minutos.
   refreshMinutes: 5,
